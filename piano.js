@@ -208,7 +208,7 @@
   });
   const playEl = document.getElementById('play');
   playEl.addEventListener('click', () => toggle());
-  addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat && !e.target.closest('button, input, [role="button"]')) { e.preventDefault(); toggle(); } });
+  addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat && !e.target.closest('button, input, select, textarea, [role="button"]')) { e.preventDefault(); toggle(); } });
   addEventListener('keyup', e => { if (e.code === 'Space') e.preventDefault(); });
 
   const speedEl = document.getElementById('speed');

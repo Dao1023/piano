@@ -35,6 +35,12 @@ assert.equal(pitch(62, changedEvent.key).digit, '1');
 assert.equal(pitch(60, 'C').octave, 0);
 assert.equal(pitch(48, 'C').octave, -1);
 assert.equal(pitch(69, 'Am').digit, '6');
+assert.equal(pitch(66, 'D').digit, '3', 'movable notation follows the key');
+assert.equal(pitch(66, 'D', 'fixed').digit, '♯4', 'fixed C exposes the same black key');
+assert.equal(pitch(70, 'Bb', 'fixed').digit, '♭7', 'flat keys prefer a flat spelling');
+assert.equal(pitch(61, 'C', 'fixed').number, '1');
+assert.equal(pitch(61, 'C', 'fixed').accidental, '♯');
+assert.equal(pitch(58, 'Bb', 'fixed').octave, -1);
 const unknown = build({ notes: [{ beat: 0, dur: 1, midi: 60, hand: 'R' }] });
 assert.equal(unknown.warnings.length, 3);
 assert(unknown.bars.every(b => b.events.L.every(e => e.midi === null)));
@@ -146,6 +152,24 @@ class AudioContext {
 }
 const ui = vm.createContext({ console, AudioContext, document: { body: new Element(), getElementById: id => ids[id], createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), querySelectorAll: s => s === '.speed button' ? ids.speed.children : switches }, addEventListener() {}, requestAnimationFrame() {}, ResizeObserver: class { constructor(fn) { this.fn = fn; } observe(el) { observed.push(el); } }, setInterval() { return 1; }, clearInterval() {}, setTimeout() {}, clearTimeout() {}, devicePixelRatio: 1, PianoSongs: { 'old-memory': { ...exercise, title: 'Exercise', notes: [{ beat: 0, dur: 8, hand: 'R', midi: 60 }, { beat: 8, dur: 1, hand: 'R', midi: 62 }] } } });
 vm.runInContext(source('score.js'), ui);
+const modeContainer = new Element(), modeScore = ui.PianoScore.create(modeContainer, () => {});
+const modeSong = { ...exercise, key: 'D', notes: [
+  { beat: 0, dur: 1, midi: 66, hand: 'R' }, { beat: 0, dur: 1, midi: 54, hand: 'L' }
+] };
+const unchangedSong = JSON.stringify(modeSong);
+modeScore.load(modeSong); modeScore.show('R', true); modeScore.show('L', true);
+const modeNotes = () => modeContainer.children[1].children[0].children.filter(n => n.attrs['data-midi']);
+assert(modeContainer.children[0].children[0].textContent.includes('按琴键 · 1=C · 原调 1=D'));
+assert.equal(modeNotes().length, 2);
+for (const note of modeNotes()) {
+  const number = note.children.find(c => c.attrs.class === 'note-digit');
+  const accidental = note.children.find(c => c.attrs.class === 'note-accidental');
+  assert.equal(number.textContent, '4'); assert.equal(accidental.textContent, '♯');
+  assert(+accidental.attrs.x < +number.attrs.x, 'accidental sits left of the centred digit');
+}
+modeScore.setMode('movable');
+assert(modeNotes().every(n => !n.children.some(c => c.attrs.class === 'note-accidental')));
+assert.equal(JSON.stringify(modeSong), unchangedSong, 'notation mode never modifies source pitches or timing');
 // Renderer geometry: ascending visual y must mean descending pitch; hit areas and
 // octave dots remain inside their symbol bounds, with no neighbouring overlap.
 const geometryHeights = [];
@@ -201,12 +225,12 @@ t.toggle(false);
 t.addSong('second', { ...exercise, title: 'Second' }); t.loadSong('second'); assert.equal(t.time(), -2);
 const threshold = paginate(model.bars, 956)[1].trigger;
 t.seek(0); const firstCursorX = ids.score.children[1].children[0].children.at(-1).attrs.x1;
-t.seek((threshold - .001) / 2); const previousPage = ids.score.children[0].textContent;
+t.seek((threshold - .001) / 2); const previousPage = ids.score.children[0].children[0].textContent;
 ids.score.children[1].scrollLeft = 100;
-t.seek(threshold / 2); assert.notEqual(ids.score.children[0].textContent, previousPage, 'SVG page flips exactly at new measure');
+t.seek(threshold / 2); assert.notEqual(ids.score.children[0].children[0].textContent, previousPage, 'SVG page flips exactly at new measure');
 assert.equal(ids.score.children[1].scrollLeft, 0, 'page flip resets horizontal scroll');
 assert(Math.abs(+ids.score.children[1].children[0].children.at(-1).attrs.x1 - +firstCursorX) < 1e-6, 'new page cursor starts at same left coordinate');
-t.seek((threshold - .001) / 2); assert.equal(ids.score.children[0].textContent, previousPage, 'backward seek restores prior page');
+t.seek((threshold - .001) / 2); assert.equal(ids.score.children[0].children[0].textContent, previousPage, 'backward seek restores prior page');
 t.addSong('imported', imported); t.loadSong('imported'); t.seek(2);
 assert.equal(t.time(), 2);
 t.toggle(true); now += 1; assert.equal(t.time(), 2.5); t.toggle(false);

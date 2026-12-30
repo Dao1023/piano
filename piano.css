@@ -129,13 +129,18 @@ body {
 .score-switches button[aria-pressed="true"] { color: var(--text); background: var(--panel); border-color: var(--muted); }
 #score { flex: 0 0 auto; padding: 8px 20px 0; border-block: 1px solid var(--line); background: #14171c; }
 #score[hidden] { display: none; }
-.score-meta { min-height: 22px; color: var(--muted); font-size: 11px; }
+.score-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding-bottom: 5px; }
+.score-meta { min-height: 17px; color: var(--muted); font-size: 11px; flex: 1 1 200px; }
+.score-setting { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
+.score-setting select { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px; font: inherit; }
+.score-setting select:focus-visible { outline: 2px solid var(--R); outline-offset: 2px; }
 .score-viewport { overflow-x: auto; scrollbar-width: thin; }
 .score-viewport svg { display: block; color: var(--text); }
 .measure-number, .hand-label { fill: var(--muted); font-size: 10px; }
 .bar-line { stroke: var(--line); }
 .score-note { fill: var(--text); cursor: pointer; outline: none; }
 .note-digit { font: 14px Georgia, "Times New Roman", serif; }
+.note-accidental { font: 12px "Segoe UI Symbol", "Noto Sans Symbols", sans-serif; }
 .note-hit { fill: transparent; }
 .rhythm-line { stroke: currentColor; stroke-width: 1.2; }
 .duration-label { fill: var(--muted); font-size: 9px; }

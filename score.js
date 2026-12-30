@@ -10,11 +10,15 @@
     const pc = (PITCH[m[1]] + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0) + 12) % 12;
     return { pc: m[3] ? (pc + 3) % 12 : pc, minor: !!m[3], label: (m[3] ? '6=' : '1=') + m[1] + m[2] };
   }
-  function pitch(midi, key) {
-    const t = tonic(key) || tonic('C'), relative = midi - (60 + t.pc);
+  const prefersFlats = key => /b/.test(key || '') || key === 'F' || key === 'Dm';
+  function pitch(midi, key, mode = 'movable') {
+    const t = tonic(mode === 'fixed' ? 'C' : key) || tonic('C'), relative = midi - (60 + t.pc);
     const pc = ((relative % 12) + 12) % 12;
-    const degrees = ['1', '♯1', '2', '♯2', '3', '4', '♯4', '5', '♯5', '6', '♯6', '7'];
-    return { digit: degrees[pc], octave: Math.floor(relative / 12) };
+    const degrees = prefersFlats(key)
+      ? ['1', '♭2', '2', '♭3', '3', '4', '♭5', '5', '♭6', '6', '♭7', '7']
+      : ['1', '♯1', '2', '♯2', '3', '4', '♯4', '5', '♯5', '6', '♯6', '7'];
+    const digit = degrees[pc];
+    return { digit, number: digit.slice(-1), accidental: digit.length > 1 ? digit[0] : '', octave: Math.floor(relative / 12) };
   }
   function meter(value) {
     const m = /^(\d+)\/(\d+)$/.exec(value || '');
@@ -113,10 +117,28 @@
   }
   function create(container, seek) {
     let model, pages = [], pageIndex = -1, currentBeat = 0, lastWidth = 0, drawnHands = '', active = [], cursor, rowRanges = [];
+    let mode = 'fixed';
+    try { if (localStorage.getItem('piano-score-mode') === 'movable') mode = 'movable'; } catch (_) { /* Storage is optional. */ }
     const shown = { R: false, L: false };
-    const meta = document.createElement('div'); meta.className = 'score-meta';
+    const heading = document.createElement('div'); heading.className = 'score-heading';
+    const meta = document.createElement('span'); meta.className = 'score-meta';
+    const setting = document.createElement('label'); setting.className = 'score-setting';
+    const caption = document.createElement('span'); caption.textContent = '记谱';
+    const modeSelect = document.createElement('select'); modeSelect.setAttribute('aria-label', '简谱记谱方式');
+    modeSelect.title = '按琴键：白键对应 1–7，黑键带 ♯ 或 ♭；随曲调：数字按曲目调号换算。♯ 升半音，♭ 降半音。';
+    for (const [value, text] of [['fixed', '按琴键（1=C）'], ['movable', '随曲调（首调）']]) {
+      const option = document.createElement('option'); option.value = value; option.textContent = text; modeSelect.appendChild(option);
+    }
+    modeSelect.value = mode;
+    modeSelect.addEventListener('change', () => setMode(modeSelect.value));
+    setting.append(caption, modeSelect); heading.append(meta, setting);
     const viewport = document.createElement('div'); viewport.className = 'score-viewport';
-    container.append(meta, viewport);
+    container.append(heading, viewport);
+    function setMode(value) {
+      mode = value === 'fixed' ? 'fixed' : 'movable'; modeSelect.value = mode;
+      try { localStorage.setItem('piano-score-mode', mode); } catch (_) { /* Storage is optional. */ }
+      pageIndex = -1; update(model ? model.timing.seconds(currentBeat) : 0);
+    }
     function el(tag, attrs, text, parent) {
       const n = document.createElementNS(SVG, tag);
       for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
@@ -134,7 +156,7 @@
       // Measure each symbol, including octave dots, rhythm marks and optional name.
       // Stack from the top in descending pitch order, using these same bounds for hit areas.
       function symbol(event, chord) {
-        const p = event.midi === null ? { digit: '0', octave: 0 } : pitch(event.midi, event.key);
+        const p = event.midi === null ? { digit: '0', number: '0', accidental: '', octave: 0 } : pitch(event.midi, event.key, mode);
         const r = rhythm(event.length), dots = event.continuation ? 0 : Math.abs(p.octave);
         const top = dots && p.octave > 0 ? -12 - (dots - 1) * 3 - 1.2 : -10;
         const dotBottom = dots && p.octave < 0 ? 4 + r.lines * 2.5 + (dots - 1) * 3 + 1.2 : 2;
@@ -164,7 +186,10 @@
       const svg = el('svg', { width, height: y + 6, viewBox: `0 0 ${width} ${y + 6}`, role: 'img', 'aria-label': '双手简谱，点击音符定位' });
       viewport.append(svg);
       const changes = (model.song.keySignatures || []).filter(k => k.beat > bars[0].start && k.beat < bars[bars.length - 1].end);
-      meta.textContent = `${tonic(bars[0].key)?.label || '1=C（参考）'} · ${bars[0].time} · 第 ${bars[0].number || '弱起'}–${bars[bars.length - 1].number} 小节` + changes.map(k => ` · 拍 ${k.beat + 1}: ${tonic(k.key)?.label || '调号未知'}`).join('') + (model.warnings.length ? ' · ' + model.warnings.join('；') : '');
+      const keyLabel = tonic(bars[0].key)?.label || '调号未知';
+      const notationLabel = mode === 'fixed' ? `按琴键 · 1=C · 原调 ${keyLabel}` : `随曲调 · ${tonic(bars[0].key)?.label || '1=C（参考）'}`;
+      const originalKey = mode === 'fixed' ? '原调 ' : '';
+      meta.textContent = `${notationLabel} · ${bars[0].time} · 第 ${bars[0].number || '弱起'}–${bars[bars.length - 1].number} 小节` + changes.map(k => ` · 拍 ${k.beat + 1}: ${originalKey}${tonic(k.key)?.label || '调号未知'}`).join('') + (model.warnings.length ? ' · ' + model.warnings.join('；') : '');
       let x = 42;
       for (const bar of bars) {
         const w = bar.width + extra - (bar === bars[bars.length - 1] ? 42 : 0);
@@ -176,7 +201,7 @@
         };
         rowRanges.push({ start: bar.start, end: bar.end, pos: position });
         el('text', { x: x + 10, y: 18, class: 'measure-number' }, bar.number || '弱起', svg);
-        if (bar !== bars[0] && (bar.time !== bars[bars.indexOf(bar) - 1].time || bar.key !== bars[bars.indexOf(bar) - 1].key)) el('text', { x: x + 28, y: 18, class: 'measure-number' }, `${tonic(bar.key)?.label || '?'} ${bar.time}`, svg);
+        if (bar !== bars[0] && (bar.time !== bars[bars.indexOf(bar) - 1].time || bar.key !== bars[bars.indexOf(bar) - 1].key)) el('text', { x: x + 28, y: 18, class: 'measure-number' }, `${originalKey}${tonic(bar.key)?.label || '?'} ${bar.time}`, svg);
         for (const row of rows) {
           if (bar === bars[0]) el('text', { x: 4, y: row.top + row.height / 2, class: 'hand-label' }, row.hand === 'R' ? '右手' : '左手', svg);
           el('line', { x1: x + w, x2: x + w, y1: row.top + 4, y2: row.top + row.height - 8, class: 'bar-line' }, undefined, svg);
@@ -188,8 +213,9 @@
             const group = el('g', { class: 'score-note ' + row.hand, tabindex: 0, role: 'button', 'aria-label': label, 'data-midi': event.midi ?? '', 'data-beat': event.beat }, undefined, svg);
             group.addEventListener('click', () => seek(model.timing.seconds(event.beat)));
             group.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); seek(model.timing.seconds(event.beat)); } });
-            const text = event.continuation ? '−' : p.digit;
-            el('rect', { x: gx - 16, y: gy + s.top - 1, width: 34, height: s.bottom - s.top + 2, rx: 3, class: 'note-hit' }, undefined, group);
+            const text = event.continuation ? '−' : p.number;
+            el('rect', { x: gx - 21, y: gy + s.top - 1, width: 39, height: s.bottom - s.top + 2, rx: 3, class: 'note-hit' }, undefined, group);
+            if (!event.continuation && p.accidental) el('text', { x: gx - 8, y: gy - 1, class: 'note-accidental', 'text-anchor': 'end' }, p.accidental, group);
             el('text', { x: gx, y: gy, class: 'note-digit', 'text-anchor': 'middle' }, text + (r.dotted ? '·' : ''), group);
             if (!event.continuation) for (let dot = 0; dot < Math.abs(p.octave); dot++) el('circle', { cx: gx, cy: p.octave > 0 ? gy - 12 - dot * 3 : gy + 4 + r.lines * 2.5 + dot * 3, r: 1.2 }, undefined, group);
             for (let line = 0; line < r.lines; line++) el('line', { x1: gx - 7, x2: gx + 7, y1: gy + 3 + line * 2.5, y2: gy + 3 + line * 2.5, class: 'rhythm-line' }, undefined, group);
@@ -217,6 +243,7 @@
     return {
       load(song) { model = build(song); pageIndex = -1; lastWidth = 0; update(0); },
       show(hand, value) { shown[hand] = value; container.hidden = !shown.R && !shown.L; pageIndex = -1; update(model ? model.timing.seconds(currentBeat) : 0); },
+      setMode,
       update
     };
   }
