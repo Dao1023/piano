@@ -1,6 +1,16 @@
 # piano
 
+在线使用：https://dao1023.github.io/piano/
+
+源码：https://github.com/Dao1023/piano/tree/v2
+
 学钢琴项目。用 61 键电子琴自学，以简谱 + 可视化跟练为主。
+
+## 开源与部署
+
+本可视化的程序代码采用 MIT 许可证（见 `LICENSE`）。`songs/` 中的曲目数据、`references/` 中的 MIDI 与参考乐谱，以及包含曲谱的截图不在该许可证授权范围内，权利归各自权利人。内置 Old Memory 目前是用户本地收藏的低质量 MIDI 占位版，不是原曲的准确转录。
+
+GitHub Pages 从 `v2` 分支根目录发布；纯静态页面，无构建步骤。更新后推送 `v2` 即可重新部署。导入的 MIDI 仅在浏览器本地解析，不上传服务器。
 
 ## 打开
 
