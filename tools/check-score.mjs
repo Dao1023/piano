@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 const source = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
-const ctx = vm.createContext({});
+const ctx = vm.createContext({ TextDecoder });
 vm.runInContext(source('score.js'), ctx);
 vm.runInContext(source('midi.js'), ctx);
 const { build, paginate, timing, pitch } = ctx.PianoScore;
@@ -66,6 +66,57 @@ for (let i = 0; i < withoutKeys.length - 2; i++) if (withoutKeys[i] === 255 && w
 assert.equal(ctx.PianoMidi.parse(withoutKeys.buffer, 'Unknown key exercise').key, null);
 // Unknown-key behavior is checked separately; no guessing a key from pitches.
 assert(build({ ...exercise, key: null }).warnings.some(w => w.includes('调号未知')));
+
+// Preserve independent attacks and exact tick timing, including a short note,
+// leading silence, a roll, and same-pitch overlaps on separate channels.
+const smf = tracks => {
+  const header = [77,84,104,100,0,0,0,6,0,1,tracks.length >> 8,tracks.length & 255,1,224];
+  return new Uint8Array([...header, ...tracks.flatMap(t => [77,84,114,107,(t.length >>> 24) & 255,(t.length >>> 16) & 255,(t.length >>> 8) & 255,t.length & 255,...t])]).buffer;
+};
+const makeTrack = (name, events, program = 0) => {
+  const nameBytes = [...new TextEncoder().encode(name)];
+  let last = 0;
+  return [0,255,3,...vlq(nameBytes.length),...nameBytes,0,192,program,
+    ...events.slice().sort((a,b) => a[0] - b[0]).flatMap(([tick, ...data]) => { const delta = tick - last; last = tick; return [...vlq(delta),...data]; }),0,255,47,0];
+};
+const precise = ctx.PianoMidi.parse(smf([makeTrack('Piano', [
+  [2003,144,60,80], [2027,144,64,80], [2101,145,60,80],
+  [2407,128,60,0], [2421,129,60,0], [2427,128,64,0],
+  [2450,144,60,80], [2455,128,60,0]
+])]), 'Timing exercise');
+assert.equal(precise.notes.length, 4, 'overlaps and short attacks survive import');
+assert.equal(precise.notes[0].beat, 2003 / 480, 'leading silence and off-grid onset survive');
+assert.equal(precise.notes[0].dur, 404 / 480, 'no legato fill or release quantization');
+assert.equal(precise.notes[1].beat, 2027 / 480, 'rolled onset stays separate');
+assert.equal(precise.notes.at(-1).dur, 5 / 480, 'short note survives');
+assert.equal(precise.handAssignment.method, 'pitch');
+assert(build(precise).warnings.some(w => w.includes('左右手')));
+const separated = ctx.PianoMidi.parse(smf([
+  makeTrack('Piano', [[0,144,90,80], [480,128,90,0]]),
+  makeTrack('Sound 2', [[0,144,71,80], [480,128,71,0]])
+]), 'Two piano parts');
+assert.equal(separated.handAssignment.method, 'two-piano-tracks');
+assert.equal(separated.notes.find(n => n.midi === 71).hand, 'L', 'upper-register left part remains left');
+const instruments = ctx.PianoMidi.parse(smf([
+  makeTrack('Piano', [[0,144,90,80], [480,128,90,0]]),
+  makeTrack('Strings', [[0,144,71,80], [480,128,71,0]], 44)
+]), 'Instrument classes');
+assert.equal(instruments.handAssignment.method, 'pitch', 'instruments are not hands');
+const lanes = ctx.PianoMidi.parse(smf([
+  makeTrack('Piano', [[0,144,90,80], [480,128,90,0]]),
+  makeTrack('Piano overlap voice 2', [[0,144,71,80], [480,128,71,0]])
+]), 'Overlap lanes');
+assert.equal(lanes.handAssignment.method, 'pitch', 'overlap lanes are not hands');
+const named = ctx.PianoMidi.parse(smf([
+  makeTrack('Left hand', [[0,144,74,80], [480,128,74,0]]),
+  makeTrack('Right hand', [[0,144,65,80], [480,128,65,0]])
+]), 'Crossed hands');
+assert.equal(named.notes.find(n => n.midi === 74).hand, 'L', 'explicit hands survive crossed pitch ranges');
+const repeated = ctx.PianoMidi.parse(smf([makeTrack('Exercise', [
+  [0,144,60,80], [96,144,60,80], [240,128,60,0], [480,128,60,0]
+])]), 'Repeated pitch');
+assert.equal(repeated.notes[0].dur, .5, 'same-channel repeated notes pair in onset order');
+assert.equal(repeated.notes[1].dur, .8);
 
 // Minimal DOM and silent AudioContext exercise the actual transport and SVG renderer.
 class Element {

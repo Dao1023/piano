@@ -62,6 +62,7 @@
     const keys = [{ beat: 0, key: song.key }, ...(song.keySignatures || [])].sort((a, b) => a.beat - b.beat);
     const at = (list, b) => list.filter(s => s.beat <= b + EPS).pop() || list[0];
     const bars = [], warnings = [];
+    if (song.handAssignment?.approximate) warnings.push(song.handAssignment.message);
     if (!signatures.length || !meter(song.time)) warnings.push('拍号缺失：仅按 4 拍分组，小节线为参考');
     if (!tonic(song.key)) warnings.push('调号未知：以 1=C 参考记谱');
     if (!(song.bpm > 0)) warnings.push('速度缺失：播放采用 ♩=120');
