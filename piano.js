@@ -134,6 +134,7 @@
   function toggle(force) {
     const on = force === undefined ? !state.playing : force;
     if (on === state.playing) return;
+    if (!on) state.anchor = time();                             // freeze position while the clock still runs
     audio();
     state.playing = on;
     if (on) {
@@ -141,7 +142,6 @@
       tick();
       state.timer = setInterval(tick, 50);
     } else {
-      state.anchor = time();
       clearInterval(state.timer);
       silence();
     }
@@ -238,19 +238,20 @@
     const t = time(), kw = W / whites, hit = H;
     g.clearRect(0, 0, W, H);
 
-    // notes: a bar sits exactly on its key (same table as the DOM)
+    // notes: a bar sits exactly on its key (same table as the DOM);
+    // its bottom edge lands on the key top at n.start, then it slides into the key
     for (const n of notes) {
       if (n.start > t + AHEAD) break;
       const k = byMidi[n.midi]; if (!k) continue;
-      const y = hit - (n.start - t) * pps, h = n.dur * pps;
-      if (y > hit || y + h < 0) continue;
+      const h = n.dur * pps, y = hit - (n.start + n.dur - t) * pps;
+      if (y >= hit || y + h < 0) continue;
       const x = k.x * kw + (k.black ? 1 : 2), w = k.w * kw - (k.black ? 2 : 4);
       const bh = Math.min(h, hit - y), r = Math.min(4, w / 2, bh / 2);
       const grad = g.createLinearGradient(0, y, 0, y + h);
       grad.addColorStop(0, COLOR[n.hand] + '80'); grad.addColorStop(0.7, COLOR[n.hand]);
       g.fillStyle = grad; g.beginPath(); g.roundRect(x, y, w, bh, r); g.fill();
       g.strokeStyle = '#ffffff2e'; g.lineWidth = 1; g.stroke();
-      if (bh > 6) { g.fillStyle = '#ffffff55'; g.beginPath(); g.roundRect(x + 1, y + bh - 6, w - 2, 5, 3); g.fill(); }
+      if (bh > 6 && y + h <= hit) { g.fillStyle = '#ffffff55'; g.beginPath(); g.roundRect(x + 1, y + bh - 6, w - 2, 5, 3); g.fill(); }
     }
     // hit line
     const glow = g.createLinearGradient(0, hit - 24, 0, hit);
