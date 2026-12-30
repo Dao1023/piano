@@ -20,12 +20,13 @@ for (const width of [220, 460, 1000]) {
   const pages = paginate(model.bars, width);
   assert.equal(pages.at(-1).end, model.bars.length);
   for (let i = 1; i < pages.length; i++) {
-    assert(pages[i].end > pages[i - 1].end, 'overlap must advance');
+    assert.equal(pages[i].start, pages[i - 1].end, 'each measure appears on one page');
+    assert(pages[i].end > pages[i - 1].end, 'pages must advance');
     assert(pages[i].trigger > pages[i - 1].trigger, 'page thresholds must advance');
     assert.equal(pages[i].trigger, model.bars[pages[i - 1].end].start, 'flip at first new measure');
   }
 }
-assert(paginate(model.bars, 1000).some((p, i, pages) => i && p.start === pages[i - 1].end - 1));
+assert.equal(paginate(model.bars, 1000)[1].trigger, model.bars[paginate(model.bars, 1000)[1].start].start);
 const changed = build({ ...exercise, timeSignatures: [{ beat: 4, time: '3/4' }], keySignatures: [{ beat: 2, key: 'D' }] });
 assert.equal(changed.bars[1].end, 7);
 const changedEvent = changed.bars[0].events.R.find(e => e.beat === 2);
@@ -94,6 +95,40 @@ class AudioContext {
 }
 const ui = vm.createContext({ console, AudioContext, document: { body: new Element(), getElementById: id => ids[id], createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), querySelectorAll: s => s === '.speed button' ? ids.speed.children : switches }, addEventListener() {}, requestAnimationFrame() {}, ResizeObserver: class { constructor(fn) { this.fn = fn; } observe(el) { observed.push(el); } }, setInterval() { return 1; }, clearInterval() {}, setTimeout() {}, clearTimeout() {}, devicePixelRatio: 1, PianoSongs: { 'old-memory': { ...exercise, title: 'Exercise', notes: [{ beat: 0, dur: 8, hand: 'R', midi: 60 }, { beat: 8, dur: 1, hand: 'R', midi: 62 }] } } });
 vm.runInContext(source('score.js'), ui);
+// Renderer geometry: ascending visual y must mean descending pitch; hit areas and
+// octave dots remain inside their symbol bounds, with no neighbouring overlap.
+const geometryHeights = [];
+for (const count of [2, 4, 6]) {
+  const notes = [];
+  for (const hand of ['R', 'L']) for (const midi of (hand === 'R' ? [60, 64, 67, 72, 76, 79] : [36, 40, 43, 48, 52, 55]).slice(0, count)) notes.push({ beat: 0, dur: .5, midi, hand });
+  const container = new Element(), score = ui.PianoScore.create(container, () => {});
+  score.load({ ...exercise, notes }); score.show('R', true); score.show('L', true);
+  const viewport = container.children[1], svg = viewport.children[0];
+  const height = +svg.attrs.height; geometryHeights.push([count, height]);
+  assert(height <= 280, `${count}-note chords fit both hands in 280px: ${height}`);
+  for (const hand of ['R', 'L']) {
+    const groups = svg.children.filter(n => n.attrs.class === 'score-note ' + hand && n.attrs['data-midi'] !== '' && +n.attrs['data-beat'] === 0);
+    let previousBottom = 0, previousMidi = Infinity;
+    for (const group of groups) {
+      const hit = group.children.find(n => n.tagName === 'rect');
+      const top = +hit.attrs.y, bottom = top + +hit.attrs.height;
+      assert(+group.attrs['data-midi'] < previousMidi, 'highest chord pitch is first/top');
+      assert(top > previousBottom, 'adjacent chord hit/highlight rectangles never overlap');
+      assert(top >= 0 && bottom < height, 'all chord symbols fit SVG');
+      assert(!group.children.some(n => n.attrs.class === 'duration-label'), 'chord names only in tooltip and accessible label');
+      assert(group.attrs['aria-label'].includes('拍'));
+      for (const dot of group.children.filter(n => n.tagName === 'circle')) assert(+dot.attrs.cy - +dot.attrs.r >= top && +dot.attrs.cy + +dot.attrs.r <= bottom);
+      previousBottom = bottom; previousMidi = +group.attrs['data-midi'];
+    }
+  }
+}
+const singleContainer = new Element(), singleScore = ui.PianoScore.create(singleContainer, () => {});
+singleScore.load({ ...exercise, notes: [{ beat: 0, dur: .25, midi: 24, hand: 'L' }] }); singleScore.show('L', true);
+const low = singleContainer.children[1].children[0].children.find(n => n.attrs['data-midi'] === '24');
+const name = low.children.find(n => n.attrs.class === 'duration-label');
+const lowestDot = Math.max(...low.children.filter(n => n.tagName === 'circle').map(n => +n.attrs.cy + +n.attrs.r));
+assert(+name.attrs.y - 9 >= lowestDot + 1, 'low-octave sixteenth name clears octave dots');
+console.log('Renderer SVG heights for 2/4/6-note two-hand eighth-note chords:', geometryHeights);
 vm.runInContext(source('piano.js').replace(/\}\)\(\);\s*$/, 'globalThis.transport = { toggle, seek, setSpeed, time, state, loadSong, addSong, score }; })();'), ui);
 const t = ui.transport;
 assert(observed.includes(ids.stage));
@@ -114,8 +149,12 @@ t.toggle(true); now += 1; assert.equal(t.time(), .75);
 t.toggle(false);
 t.addSong('second', { ...exercise, title: 'Second' }); t.loadSong('second'); assert.equal(t.time(), -2);
 const threshold = paginate(model.bars, 956)[1].trigger;
+t.seek(0); const firstCursorX = ids.score.children[1].children[0].children.at(-1).attrs.x1;
 t.seek((threshold - .001) / 2); const previousPage = ids.score.children[0].textContent;
+ids.score.children[1].scrollLeft = 100;
 t.seek(threshold / 2); assert.notEqual(ids.score.children[0].textContent, previousPage, 'SVG page flips exactly at new measure');
+assert.equal(ids.score.children[1].scrollLeft, 0, 'page flip resets horizontal scroll');
+assert(Math.abs(+ids.score.children[1].children[0].children.at(-1).attrs.x1 - +firstCursorX) < 1e-6, 'new page cursor starts at same left coordinate');
 t.seek((threshold - .001) / 2); assert.equal(ids.score.children[0].textContent, previousPage, 'backward seek restores prior page');
 t.addSong('imported', imported); t.loadSong('imported'); t.seek(2);
 assert.equal(t.time(), 2);
@@ -123,4 +162,4 @@ t.toggle(true); now += 1; assert.equal(t.time(), 2.5); t.toggle(false);
 switches[1].events.click(); assert.equal(switches[1].getAttribute('aria-pressed'), 'true');
 switches[0].events.click(); assert.equal(ids.score.hidden, false, 'hand toggles are independent');
 switches[1].events.click(); assert.equal(ids.score.hidden, true);
-console.log('PASS: notation, rests/chords/ties, missing metadata, pagination overlap/advance, meter/key/tempo changes, MIDI metadata, silent transport pause/seek/speed/long-note resume/song switch, independent hand toggles and ResizeObserver wiring.');
+console.log('PASS: notation, rests/chords/ties, missing metadata, nonoverlapping pagination and left reset, compact chord geometry and hit bounds, meter/key/tempo changes, MIDI metadata, silent transport pause/seek/speed/long-note resume/song switch, independent hand toggles and ResizeObserver wiring.');

@@ -104,10 +104,9 @@
     for (let start = 0; start < bars.length;) {
       let end = start, used = 0;
       while (end < bars.length && (end === start || used + bars[end].width <= width)) used += bars[end++].width;
-      pages.push({ start, end, trigger: pages.length ? bars[start + (start === pages[pages.length - 1].end - 1 ? 1 : 0)]?.start ?? Infinity : -Infinity });
+      pages.push({ start, end, trigger: pages.length ? bars[start].start : -Infinity });
       if (end === bars.length) break;
-      // Keep one previous measure only if it leaves room for a new complete measure.
-      start = end - start > 1 && bars[end - 1].width + bars[end].width <= width ? end - 1 : end;
+      start = end;
     }
     return pages;
   }
@@ -126,19 +125,42 @@
     }
     function render(index) {
       pageIndex = index; drawnHands = Object.keys(shown).filter(h => shown[h]).join(''); active = []; rowRanges = [];
-      viewport.replaceChildren();
+      viewport.replaceChildren(); viewport.scrollLeft = 0;
       if (!pages[index]) { meta.textContent = '没有可显示的音符'; return; }
       const page = pages[index], bars = model.bars.slice(page.start, page.end);
       const width = Math.max(lastWidth, bars.reduce((s, b) => s + b.width, 0));
       const extra = Math.max(0, width - bars.reduce((s, b) => s + b.width, 0)) / bars.length;
-      let y = 30;
+      // Measure each symbol, including octave dots, rhythm marks and optional name.
+      // Stack from the top in descending pitch order, using these same bounds for hit areas.
+      function symbol(event, chord) {
+        const p = event.midi === null ? { digit: '0', octave: 0 } : pitch(event.midi, event.key);
+        const r = rhythm(event.length), dots = event.continuation ? 0 : Math.abs(p.octave);
+        const top = dots && p.octave > 0 ? -12 - (dots - 1) * 3 - 1.2 : -10;
+        const dotBottom = dots && p.octave < 0 ? 4 + r.lines * 2.5 + (dots - 1) * 3 + 1.2 : 2;
+        const bottom = Math.max(dotBottom, r.lines ? 3 + (r.lines - 1) * 2.5 + 1 : 2);
+        const name = !chord && event.midi !== null && !event.continuation;
+        const labelY = bottom + 11;
+        return { event, p, r, top, bottom: name || r.exact ? labelY + 2 : bottom, labelY, name };
+      }
+      let y = 20;
       const rows = [];
       for (const hand of ['R', 'L'].filter(h => shown[h])) {
-        const maxChord = Math.max(1, ...bars.flatMap(b => b.slots.map(t => b.events[hand].filter(e => Math.abs(e.beat - t) < EPS).length)));
-        const height = Math.max(76, maxChord * 46 + 20);
-        rows.push({ hand, top: y, height }); y += height;
+        const columns = new Map();
+        for (const bar of bars) for (const event of bar.events[hand]) {
+          if (!columns.has(event.beat)) columns.set(event.beat, []);
+          columns.get(event.beat).push(event);
+        }
+        const layouts = new Map(); let contentHeight = 0;
+        for (const events of columns.values()) {
+          const symbols = events.map(e => symbol(e, events.length > 1));
+          let offset = 0;
+          for (const s of symbols) { s.baseline = offset - s.top; offset += s.bottom - s.top + 3; layouts.set(s.event, s); }
+          contentHeight = Math.max(contentHeight, offset - 3);
+        }
+        const height = Math.max(46, contentHeight + 7);
+        rows.push({ hand, top: y, height, layouts, contentHeight }); y += height;
       }
-      const svg = el('svg', { width, height: y + 10, viewBox: `0 0 ${width} ${y + 10}`, role: 'img', 'aria-label': '双手简谱，点击音符定位' });
+      const svg = el('svg', { width, height: y + 6, viewBox: `0 0 ${width} ${y + 6}`, role: 'img', 'aria-label': '双手简谱，点击音符定位' });
       viewport.append(svg);
       const changes = (model.song.keySignatures || []).filter(k => k.beat > bars[0].start && k.beat < bars[bars.length - 1].end);
       meta.textContent = `${tonic(bars[0].key)?.label || '1=C（参考）'} · ${bars[0].time} · 第 ${bars[0].number || '弱起'}–${bars[bars.length - 1].number} 小节` + changes.map(k => ` · 拍 ${k.beat + 1}: ${tonic(k.key)?.label || '调号未知'}`).join('') + (model.warnings.length ? ' · ' + model.warnings.join('；') : '');
@@ -157,22 +179,21 @@
         for (const row of rows) {
           if (bar === bars[0]) el('text', { x: 4, y: row.top + row.height / 2, class: 'hand-label' }, row.hand === 'R' ? '右手' : '左手', svg);
           el('line', { x1: x + w, x2: x + w, y1: row.top + 4, y2: row.top + row.height - 8, class: 'bar-line' }, undefined, svg);
-          const counts = new Map();
           for (const event of bar.events[row.hand]) {
-            const stack = counts.get(event.beat) || 0; counts.set(event.beat, stack + 1);
-            const gx = position(event.beat), gy = row.top + row.height - 26 - stack * 46;
-            const group = el('g', { class: 'score-note ' + row.hand, tabindex: 0, role: 'button' }, undefined, svg);
+            const s = row.layouts.get(event), { p, r } = s;
+            const gx = position(event.beat), gy = row.top + 4 + s.baseline;
+            const noteName = event.midi === null ? '休止' : ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][event.midi % 12] + (Math.floor(event.midi / 12) - 1);
+            const label = `${noteName}${event.continuation ? ' 延音' : ''} · ${event.length} 拍 · 点击定位`;
+            const group = el('g', { class: 'score-note ' + row.hand, tabindex: 0, role: 'button', 'aria-label': label, 'data-midi': event.midi ?? '', 'data-beat': event.beat }, undefined, svg);
             group.addEventListener('click', () => seek(model.timing.seconds(event.beat)));
             group.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); seek(model.timing.seconds(event.beat)); } });
-            const p = event.midi === null ? { digit: '0', octave: 0 } : pitch(event.midi, event.key);
-            const r = rhythm(event.length), text = event.continuation ? '−' : p.digit;
-            el('rect', { x: gx - 16, y: gy - 24, width: 34, height: 44, rx: 5, class: 'note-hit' }, undefined, group);
+            const text = event.continuation ? '−' : p.digit;
+            el('rect', { x: gx - 16, y: gy + s.top - 1, width: 34, height: s.bottom - s.top + 2, rx: 3, class: 'note-hit' }, undefined, group);
             el('text', { x: gx, y: gy, class: 'note-digit', 'text-anchor': 'middle' }, text + (r.dotted ? '·' : ''), group);
-            if (!event.continuation) for (let dot = 0; dot < Math.abs(p.octave); dot++) el('circle', { cx: gx, cy: p.octave > 0 ? gy - 22 - dot * 5 : gy + 7 + r.lines * 3 + dot * 5, r: 1.4 }, undefined, group);
-            for (let line = 0; line < r.lines; line++) el('line', { x1: gx - 8, x2: gx + 8, y1: gy + 4 + line * 3, y2: gy + 4 + line * 3, class: 'rhythm-line' }, undefined, group);
-            if (r.exact) el('text', { x: gx, y: gy + 18, 'text-anchor': 'middle', class: 'duration-label' }, `${r.exact}拍`, group);
-            if (event.midi !== null && !event.continuation && !r.exact) el('text', { x: gx, y: gy + 23, 'text-anchor': 'middle', class: 'duration-label' }, ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][event.midi % 12] + (Math.floor(event.midi / 12) - 1), group);
-            el('title', {}, `${event.midi === null ? '休止' : event.continuation ? '延音' : p.digit} · ${event.length} 拍 · 点击定位`, group);
+            if (!event.continuation) for (let dot = 0; dot < Math.abs(p.octave); dot++) el('circle', { cx: gx, cy: p.octave > 0 ? gy - 12 - dot * 3 : gy + 4 + r.lines * 2.5 + dot * 3, r: 1.2 }, undefined, group);
+            for (let line = 0; line < r.lines; line++) el('line', { x1: gx - 7, x2: gx + 7, y1: gy + 3 + line * 2.5, y2: gy + 3 + line * 2.5, class: 'rhythm-line' }, undefined, group);
+            if (r.exact || s.name) el('text', { x: gx, y: gy + s.labelY, 'text-anchor': 'middle', class: 'duration-label' }, r.exact ? `${r.exact}拍` : noteName, group);
+            el('title', {}, label, group);
             active.push({ group, event });
           }
         }
