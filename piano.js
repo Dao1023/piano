@@ -1,7 +1,6 @@
-// Piano — waterfall + 61-key keyboard. Classic script, no build, works on file://.
+// Piano — waterfall + 61-key keyboard. Classic scripts, no build, works on file://.
 (function () {
   'use strict';
-  globalThis.Piano = {};
 
   // ── pitch helpers ────────────────────────────────────────────────────────
   const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -12,9 +11,8 @@
   const OFFSET = { 1: -0.12, 3: 0.12, 6: -0.15, 8: 0, 10: 0.15 };
   const BLACK_W = 0.58;
 
-  // ── layout ───────────────────────────────────────────────────────────────
-  const keys = [];          // { midi, black, x, w }  in white-key widths
-  const byMidi = {};
+  // ── layout: one table drives both the DOM keys and the waterfall columns ──
+  const keys = [], byMidi = {};
   let whites = 0;
   for (let m = LOW; m <= HIGH; m++) {
     if (isBlack(m)) {
@@ -25,7 +23,6 @@
       whites++;
     }
   }
-
   const keysEl = document.getElementById('keys');
   const pct = v => (v / whites * 100) + '%';
   for (const k of keys) {
@@ -37,17 +34,6 @@
     keysEl.appendChild(el);
     k.el = el;
   }
-
-  // ── song ─────────────────────────────────────────────────────────────────
-  const song = globalThis.PianoSongs['old-memory'];
-  document.getElementById('title').textContent = song.title.split(/[（(]/)[0];
-  document.getElementById('source').textContent = song.source.split('·')[1].trim();
-  const spb = 60 / song.bpm;                                   // seconds per beat at 1×
-  const notes = song.notes
-    .map(n => ({ hand: n.hand, midi: n.midi, start: n.beat * spb, dur: n.dur * spb }))
-    .sort((a, b) => a.start - b.start);
-  const songEnd = notes.reduce((e, n) => Math.max(e, n.start + n.dur), 0);
-  const LEAD = 2, AHEAD = 3.2;                                 // seconds of song time
 
   // ── audio ────────────────────────────────────────────────────────────────
   let ac, master;
@@ -88,6 +74,42 @@
     live.clear();
   }
 
+  // ── songs ────────────────────────────────────────────────────────────────
+  const LEAD = 2, AHEAD = 3.2;                                 // seconds of song time
+  const songs = new Map();                                     // id → song
+  let song, notes = [], songEnd = 0, spb = 0.5;
+  const titleOf = s => s.title.split(/[（(]/)[0];
+  const songsEl = document.getElementById('songs');
+
+  function addSong(id, s) { songs.set(id, s); renderSongs(); }
+  function renderSongs() {
+    songsEl.innerHTML = '';
+    for (const [id, s] of songs) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'song' + (id === song?.id ? ' on' : ''); b.textContent = titleOf(s);
+      b.title = s.title; b.onclick = () => loadSong(id);
+      songsEl.appendChild(b);
+    }
+    const add = document.createElement('button');
+    add.type = 'button'; add.className = 'song add'; add.textContent = '+ 导入 MIDI';
+    add.onclick = () => fileEl.click();
+    songsEl.appendChild(add);
+  }
+  function loadSong(id, autoplay) {
+    if (state.playing) toggle(false);
+    song = { id, ...songs.get(id) };
+    spb = 60 / song.bpm;
+    notes = song.notes
+      .map(n => ({ hand: n.hand, midi: n.midi, start: n.beat * spb, dur: n.dur * spb }))
+      .sort((a, b) => a.start - b.start);
+    songEnd = notes.reduce((e, n) => Math.max(e, n.start + n.dur), 0);
+    state.anchor = -LEAD;
+    document.title = titleOf(song);
+    renderSongs();
+    syncProgress();
+    if (autoplay) toggle(true);
+  }
+
   // ── transport ────────────────────────────────────────────────────────────
   const SPEEDS = [0.5, 0.75, 1];
   const state = { playing: false, speed: 1, t0: 0, anchor: -LEAD, next: 0, timer: 0 };
@@ -106,6 +128,7 @@
       const n = notes[state.next++];
       play(n.midi, state.t0 + n.start / state.speed, n.dur / state.speed, n.hand === 'L' ? 0.35 : 0.5);
     }
+    syncProgress();
     if (time() > songEnd + 0.5) toggle(false);
   }
   function toggle(force) {
@@ -114,8 +137,7 @@
     audio();
     state.playing = on;
     if (on) {
-      if (state.anchor >= songEnd) playAt(-LEAD);
-      else playAt(state.anchor);
+      playAt(state.anchor >= songEnd ? -LEAD : state.anchor);
       tick();
       state.timer = setInterval(tick, 50);
     } else {
@@ -123,7 +145,13 @@
       clearInterval(state.timer);
       silence();
     }
+    syncProgress();
     document.body.classList.toggle('playing', on);
+  }
+  function seek(t) {                                           // jump to songTime t
+    t = Math.min(Math.max(t, 0), songEnd);
+    if (state.playing) { silence(); playAt(t); tick(); } else state.anchor = t;
+    syncProgress();
   }
   function setSpeed(s) {
     if (s !== state.speed) {
@@ -134,16 +162,50 @@
   }
 
   // ── controls ─────────────────────────────────────────────────────────────
-  document.getElementById('play').addEventListener('click', () => toggle());
-  addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); toggle(); } });
+  const playEl = document.getElementById('play');
+  playEl.addEventListener('click', () => toggle());
+  addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); toggle(); } });
+  addEventListener('keyup', e => { if (e.code === 'Space') e.preventDefault(); });
+
   const speedEl = document.getElementById('speed');
   for (const s of SPEEDS) {
     const b = document.createElement('button');
-    b.textContent = s + '×'; b.dataset.s = s;
+    b.type = 'button'; b.textContent = s + '×'; b.dataset.s = s;
     b.addEventListener('click', () => setSpeed(s));
     speedEl.appendChild(b);
   }
-  setSpeed(1);
+
+  const prog = document.getElementById('progress'), fill = prog.querySelector('.fill'), knob = prog.querySelector('.knob');
+  function syncProgress() {
+    const p = Math.min(Math.max(time(), 0), songEnd) / songEnd * 100 + '%';
+    fill.style.width = p; knob.style.left = p;
+  }
+  const seekFromEvent = e => { const r = prog.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * songEnd); };
+  prog.addEventListener('pointerdown', e => { prog.setPointerCapture(e.pointerId); prog.classList.add('drag'); seekFromEvent(e); });
+  prog.addEventListener('pointermove', e => { if (prog.classList.contains('drag')) seekFromEvent(e); });
+  for (const ev of ['pointerup', 'pointercancel']) prog.addEventListener(ev, () => prog.classList.remove('drag'));
+
+  // import: button picks a file, or drop one anywhere on the page
+  const fileEl = document.getElementById('file'), statusEl = document.getElementById('status');
+  let flash = 0, imports = 0;
+  async function importMidi(file) {
+    try {
+      const s = PianoMidi.parse(await file.arrayBuffer(), file.name.replace(/\.(mid|midi)$/i, ''));
+      const id = 'import-' + imports++;
+      addSong(id, s);
+      loadSong(id, true);
+    } catch (err) {
+      statusEl.textContent = '无法导入 ' + file.name + '：' + err.message;
+      clearTimeout(flash); flash = setTimeout(() => statusEl.textContent = '', 4000);
+    }
+  }
+  fileEl.addEventListener('change', () => { if (fileEl.files[0]) importMidi(fileEl.files[0]); fileEl.value = ''; });
+  addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dropping'); });
+  addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+  addEventListener('drop', e => {
+    e.preventDefault(); document.body.classList.remove('dropping');
+    if (e.dataTransfer.files[0]) importMidi(e.dataTransfer.files[0]);
+  });
 
   // ── play a key with the mouse ────────────────────────────────────────────
   let held = null;
@@ -152,8 +214,7 @@
     e.preventDefault();
     const k = byMidi[el.dataset.midi];
     k.el.classList.add('press');
-    const v = play(k.midi, audio().currentTime, 30, 0.5);
-    held = { k, v };
+    held = { k, v: play(k.midi, audio().currentTime, 30, 0.5) };
   });
   addEventListener('pointerup', () => {
     if (!held) return;
@@ -177,7 +238,7 @@
     const t = time(), kw = W / whites, hit = H;
     g.clearRect(0, 0, W, H);
 
-    // notes
+    // notes: a bar sits exactly on its key (same table as the DOM)
     for (const n of notes) {
       if (n.start > t + AHEAD) break;
       const k = byMidi[n.midi]; if (!k) continue;
@@ -197,7 +258,7 @@
     g.fillStyle = glow; g.fillRect(0, hit - 24, W, 24);
     g.fillStyle = '#ffffff1f'; g.fillRect(0, hit - 1, W, 1);
 
-    // lit keys
+    // lit keys + progress
     const lit = {};
     for (const n of notes) {
       if (n.start > t) break;
@@ -210,4 +271,9 @@
     requestAnimationFrame(draw);
   }
   requestAnimationFrame(draw);
+
+  // ── go ───────────────────────────────────────────────────────────────────
+  setSpeed(1);
+  addSong('old-memory', globalThis.PianoSongs['old-memory']);
+  loadSong('old-memory');
 })();

@@ -8,10 +8,12 @@
 </head>
 <body>
 <header class="bar">
-  <div class="title"><h1 id="title"></h1><span id="source"></span></div>
+  <nav class="songs" id="songs"></nav>
   <div class="controls">
+    <span class="status" id="status"></span>
+    <div class="progress" id="progress"><div class="fill"></div><div class="knob"></div></div>
     <div class="speed" id="speed"></div>
-    <button class="play" id="play" aria-label="播放">
+    <button class="play" id="play" type="button" aria-label="播放">
       <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>
       <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
     </button>
@@ -20,8 +22,11 @@
 <main id="stage">
   <canvas id="fall"></canvas>
   <div id="keys"></div>
+  <div id="drop">松开以导入 MIDI</div>
 </main>
+<input type="file" id="file" accept=".mid,.midi" hidden>
 <script src="songs/old-memory.js"></script>
+<script src="midi.js"></script>
 <script src="piano.js"></script>
 </body>
 </html>
