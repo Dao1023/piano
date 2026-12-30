@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piano</title>
+<link rel="stylesheet" href="piano.css">
+</head>
+<body>
+<header class="bar">
+  <div class="title"><h1 id="title"></h1><span id="source"></span></div>
+  <div class="controls">
+    <div class="speed" id="speed"></div>
+    <button class="play" id="play" aria-label="播放">
+      <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>
+      <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+    </button>
+  </div>
+</header>
+<main id="stage">
+  <canvas id="fall"></canvas>
+  <div id="keys"></div>
+</main>
+<script src="songs/old-memory.js"></script>
+<script src="piano.js"></script>
+</body>
+</html>
