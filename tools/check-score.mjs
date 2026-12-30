@@ -1,0 +1,126 @@
+// Synthetic exercises only. No local repertoire is loaded or played.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+const source = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
+const ctx = vm.createContext({});
+vm.runInContext(source('score.js'), ctx);
+vm.runInContext(source('midi.js'), ctx);
+const { build, paginate, timing, pitch } = ctx.PianoScore;
+const exercise = { key: 'C', time: '4/4', bpm: 120, notes: [] };
+for (let beat = 0; beat < 40; beat++) exercise.notes.push({ beat, dur: 1, hand: 'R', midi: 60 + beat % 5 });
+exercise.notes.push({ beat: 3, dur: 6, hand: 'L', midi: 48 });
+for (const midi of [60, 64, 67, 72]) exercise.notes.push({ beat: 12, dur: .5, hand: 'L', midi });
+const model = build(exercise);
+assert.equal(model.bars.length, 10);
+assert(model.bars[1].events.L.some(e => e.beat === 4 && e.continuation));
+assert.equal(model.bars[3].events.L.filter(e => e.beat === 12 && e.midi !== null).length, 4);
+assert(model.bars[0].events.L.some(e => e.midi === null && e.beat === 0));
+for (const width of [220, 460, 1000]) {
+  const pages = paginate(model.bars, width);
+  assert.equal(pages.at(-1).end, model.bars.length);
+  for (let i = 1; i < pages.length; i++) {
+    assert(pages[i].end > pages[i - 1].end, 'overlap must advance');
+    assert(pages[i].trigger > pages[i - 1].trigger, 'page thresholds must advance');
+    assert.equal(pages[i].trigger, model.bars[pages[i - 1].end].start, 'flip at first new measure');
+  }
+}
+assert(paginate(model.bars, 1000).some((p, i, pages) => i && p.start === pages[i - 1].end - 1));
+const changed = build({ ...exercise, timeSignatures: [{ beat: 4, time: '3/4' }], keySignatures: [{ beat: 2, key: 'D' }] });
+assert.equal(changed.bars[1].end, 7);
+const changedEvent = changed.bars[0].events.R.find(e => e.beat === 2);
+assert.equal(changedEvent.key, 'D');
+assert.equal(pitch(62, changedEvent.key).digit, '1');
+assert.equal(pitch(60, 'C').octave, 0);
+assert.equal(pitch(48, 'C').octave, -1);
+assert.equal(pitch(69, 'Am').digit, '6');
+const unknown = build({ notes: [{ beat: 0, dur: 1, midi: 60, hand: 'R' }] });
+assert.equal(unknown.warnings.length, 3);
+assert(unknown.bars.every(b => b.events.L.every(e => e.midi === null)));
+assert.equal(build({ ...exercise, notes: [{ beat: 0, dur: 1.5, midi: 60, hand: 'R' }] }).bars[0].events.R.filter(e => e.midi !== null)[0].length, 1.5);
+const clock = timing({ bpm: 120, tempos: [{ beat: -1, bpm: 90 }, { beat: 4, bpm: 60 }, { beat: 8, bpm: 180 }] });
+for (const beat of [-2, -1, -.25, 0, 3.75, 4, 5, 8, 16]) assert(Math.abs(clock.beat(clock.seconds(beat)) - beat) < 1e-7);
+
+// Build a small SMF with tempo, meter and key changes and isolated exercise tones.
+const vlq = n => { const a = [n & 127]; while ((n >>= 7)) a.unshift((n & 127) | 128); return a; };
+const track = [];
+const event = (delta, ...bytes) => track.push(...vlq(delta), ...bytes);
+event(0, 255, 81, 3, 7, 161, 32); // 120 bpm
+event(0, 255, 88, 4, 4, 2, 24, 8);
+event(0, 255, 89, 2, 0, 0); // C
+event(0, 144, 60, 80); event(480, 128, 60, 0);
+event(480, 255, 89, 2, 2, 0); // D at beat 2
+event(0, 144, 62, 80); event(480, 128, 62, 0);
+event(480, 255, 81, 3, 15, 66, 64); // 60 bpm at beat 4
+event(0, 255, 88, 4, 3, 2, 24, 8);
+event(0, 144, 64, 80); event(480, 128, 64, 0); event(0, 255, 47, 0);
+const bytes = new Uint8Array([77,84,104,100,0,0,0,6,0,0,0,1,1,224,77,84,114,107,0,0,track.length >> 8,track.length & 255,...track]);
+const imported = ctx.PianoMidi.parse(bytes.buffer, 'Exercise');
+assert.equal(imported.key, 'C');
+assert(imported.keySignatures.some(k => k.beat === 2 && k.key === 'D'));
+assert(imported.timeSignatures.some(s => s.beat === 4 && s.time === '3/4'));
+assert.equal(timing(imported).seconds(5), 3);
+const withoutKeys = bytes.slice();
+for (let i = 0; i < withoutKeys.length - 2; i++) if (withoutKeys[i] === 255 && withoutKeys[i + 1] === 89 && withoutKeys[i + 2] === 2) withoutKeys[i + 1] = 1;
+assert.equal(ctx.PianoMidi.parse(withoutKeys.buffer, 'Unknown key exercise').key, null);
+// Unknown-key behavior is checked separately; no guessing a key from pitches.
+assert(build({ ...exercise, key: null }).warnings.some(w => w.includes('调号未知')));
+
+// Minimal DOM and silent AudioContext exercise the actual transport and SVG renderer.
+class Element {
+  constructor(tag = 'div') { this.tagName = tag; this.children = []; this.attrs = {}; this.events = {}; this.dataset = {}; this.style = {}; this.clientWidth = 1000; this.hidden = false; this.textContent = ''; this.className = ''; const set = new Set(); this.classList = { add: x => set.add(x), remove: x => set.delete(x), contains: x => set.has(x), toggle: (x, on) => { on ??= !set.has(x); on ? set.add(x) : set.delete(x); } }; }
+  append(...nodes) { this.children.push(...nodes); }
+  appendChild(node) { this.append(node); return node; }
+  replaceChildren(...nodes) { this.children = nodes; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k]; }
+  addEventListener(k, fn) { this.events[k] = fn; }
+  querySelector(k) { return k === '.fill' ? fill : knob; }
+  getBoundingClientRect() { return { left: 0, width: 1000, height: 400 }; }
+  getContext() { return { setTransform() {} }; }
+  closest() { return null; }
+  set innerHTML(value) { this.children = []; this.html = value; }
+}
+const ids = Object.fromEntries(['keys', 'songs', 'score', 'play', 'speed', 'progress', 'file', 'status', 'fall', 'stage'].map(x => [x, new Element()]));
+const fill = new Element(), knob = new Element(), switches = ['R', 'L'].map(hand => { const b = new Element('button'); b.dataset.hand = hand; b.setAttribute('aria-pressed', 'false'); return b; });
+let now = 0, oscillators = [], observed = [];
+const param = () => ({ setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, cancelScheduledValues() {}, setTargetAtTime() {} });
+class AudioContext {
+  get currentTime() { return now; }
+  state = 'running'; destination = {};
+  createDynamicsCompressor() { return { connect() {} }; }
+  createGain() { return { gain: param(), connect() {} }; }
+  createOscillator() { const o = { frequency: {}, connect() {}, start(t) { this.started = t; }, stop(t) { this.stopped = t; } }; oscillators.push(o); return o; }
+}
+const ui = vm.createContext({ console, AudioContext, document: { body: new Element(), getElementById: id => ids[id], createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), querySelectorAll: s => s === '.speed button' ? ids.speed.children : switches }, addEventListener() {}, requestAnimationFrame() {}, ResizeObserver: class { constructor(fn) { this.fn = fn; } observe(el) { observed.push(el); } }, setInterval() { return 1; }, clearInterval() {}, setTimeout() {}, clearTimeout() {}, devicePixelRatio: 1, PianoSongs: { 'old-memory': { ...exercise, title: 'Exercise', notes: [{ beat: 0, dur: 8, hand: 'R', midi: 60 }, { beat: 8, dur: 1, hand: 'R', midi: 62 }] } } });
+vm.runInContext(source('score.js'), ui);
+vm.runInContext(source('piano.js').replace(/\}\)\(\);\s*$/, 'globalThis.transport = { toggle, seek, setSpeed, time, state, loadSong, addSong, score }; })();'), ui);
+const t = ui.transport;
+assert(observed.includes(ids.stage));
+assert.equal(switches[0].getAttribute('aria-pressed'), 'false');
+switches[0].events.click(); assert.equal(ids.score.hidden, false);
+t.seek(1); t.toggle(true); now = .5;
+assert.equal(t.time(), 1.5);
+t.setSpeed(.5); assert.equal(t.time(), 1.5);
+assert.equal(oscillators.at(-1).started, now, 'held note resumes at new speed');
+assert.equal(oscillators.at(-1).stopped - now, 6.5, 'remaining duration uses new speed');
+now = 1.5; assert.equal(t.time(), 2);
+t.toggle(false); now = 20; assert.equal(t.time(), 2, 'pause freezes');
+const svg = ids.score.children[1].children[0];
+const cursor = svg.children.at(-1), frozenX = cursor.attrs.x1;
+t.score.update(t.time()); assert.equal(cursor.attrs.x1, frozenX);
+t.seek(.25); assert.equal(t.time(), .25); assert.notEqual(cursor.attrs.x1, frozenX);
+t.toggle(true); now += 1; assert.equal(t.time(), .75);
+t.toggle(false);
+t.addSong('second', { ...exercise, title: 'Second' }); t.loadSong('second'); assert.equal(t.time(), -2);
+const threshold = paginate(model.bars, 956)[1].trigger;
+t.seek((threshold - .001) / 2); const previousPage = ids.score.children[0].textContent;
+t.seek(threshold / 2); assert.notEqual(ids.score.children[0].textContent, previousPage, 'SVG page flips exactly at new measure');
+t.seek((threshold - .001) / 2); assert.equal(ids.score.children[0].textContent, previousPage, 'backward seek restores prior page');
+t.addSong('imported', imported); t.loadSong('imported'); t.seek(2);
+assert.equal(t.time(), 2);
+t.toggle(true); now += 1; assert.equal(t.time(), 2.5); t.toggle(false);
+switches[1].events.click(); assert.equal(switches[1].getAttribute('aria-pressed'), 'true');
+switches[0].events.click(); assert.equal(ids.score.hidden, false, 'hand toggles are independent');
+switches[1].events.click(); assert.equal(ids.score.hidden, true);
+console.log('PASS: notation, rests/chords/ties, missing metadata, pagination overlap/advance, meter/key/tempo changes, MIDI metadata, silent transport pause/seek/speed/long-note resume/song switch, independent hand toggles and ResizeObserver wiring.');

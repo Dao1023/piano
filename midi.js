@@ -40,7 +40,7 @@
     }
 
     // conductor events + note on/off pairs
-    const tempos = [], sigs = [], raw = [];
+    const tempos = [], sigs = [], keySigs = [], raw = [];
     tracks.forEach((tr, index) => {
       const open = new Map();
       const release = (ch, p, tick) => { const s = open.get(ch << 8 | p); if (s && s.length) { const n = s.pop(); n.offTick = tick; raw.push(n); } };
@@ -49,6 +49,11 @@
           const p = ev.payload;
           if (ev.meta === 0x51 && p.length >= 3) tempos.push({ tick: ev.tick, us: (p[0] << 16) | (p[1] << 8) | p[2] });
           else if (ev.meta === 0x58 && p.length >= 2) sigs.push({ tick: ev.tick, nn: p[0], dd: p[1], beats: p[0] * 4 / 2 ** p[1] });
+          else if (ev.meta === 0x59 && p.length >= 2) {
+            const sf = p[0] > 127 ? p[0] - 256 : p[0];
+            const names = p[1] === 1 ? ['Abm', 'Ebm', 'Bbm', 'Fm', 'Cm', 'Gm', 'Dm', 'Am', 'Em', 'Bm', 'F#m', 'C#m', 'G#m', 'D#m', 'A#m'] : ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'];
+            if (sf >= -7 && sf <= 7) keySigs.push({ tick: ev.tick, key: names[sf + 7] });
+          }
           continue;
         }
         const type = ev.status & 0xf0, ch = ev.status & 0x0f;
@@ -65,13 +70,17 @@
     tempos.sort((a, b) => a.tick - b.tick); sigs.sort((a, b) => a.tick - b.tick);
 
     const toBeat = tick => tick / division;
-    const bpm = Math.round(60000000 / (tempos[0]?.us ?? 500000) * 10) / 10;
-    const sig = sigs[0] ?? { nn: 4, dd: 2, beats: 4 };
-    const barLen = tick => (sigs.filter(s => s.tick <= tick).pop() ?? sig).beats;
+    const sig = sigs.filter(s => s.tick === 0).pop() ?? { nn: 4, dd: 2, beats: 4 };
+    const barLen = beat => (sigs.filter(s => s.tick / division <= beat).pop() ?? sig).beats;
 
     // beat 0 = the downbeat before the first note; a first note late in its bar is a pickup
     let bar = 0, first = toBeat(raw[0].onTick);
-    while (bar + barLen(bar) <= first) bar += barLen(bar);
+    while (true) {
+      const nextSig = sigs.find(s => toBeat(s.tick) > bar + 1e-6);
+      const nextBar = Math.min(bar + barLen(bar), nextSig ? toBeat(nextSig.tick) : Infinity);
+      if (nextBar > first) break;
+      bar = nextBar;
+    }
     const pos = first - bar, len = barLen(bar);
     const pickup = pos > len / 2 && Math.abs(pos) >= 1 / 32;
     const origin = pickup ? bar + len : bar;
@@ -123,7 +132,15 @@
       });
     }
     out.sort((a, b) => a.beat - b.beat || a.midi - b.midi);
-    return { title, source: 'MIDI 导入', key: 'C', time: `${sig.nn}/${2 ** sig.dd}`, bpm, pickup, notes: out };
+    const timeSignatures = [{ beat: -origin, time: `${sig.nn}/${2 ** sig.dd}` }, ...sigs.map(s => ({ beat: toBeat(s.tick) - origin, time: `${s.nn}/${2 ** s.dd}` }))];
+    const keySignatures = keySigs.sort((a, b) => a.tick - b.tick).map(k => ({ beat: toBeat(k.tick) - origin, key: k.key }));
+    // Rebase tempo events while retaining the tempo active at the new beat zero.
+    const activeTempo = tempos.filter(t => toBeat(t.tick) <= origin).pop();
+    const tempoMap = [{ beat: -origin, bpm: 120 }, ...tempos.map(t => ({ beat: toBeat(t.tick) - origin, bpm: 60000000 / t.us }))];
+    const activeKey = keySignatures.filter(k => k.beat <= 0).pop()?.key;
+    const activeSig = timeSignatures.filter(s => s.beat <= 0).pop()?.time;
+    return { title, source: 'MIDI 导入', key: activeKey || null, time: activeSig || `${sig.nn}/${2 ** sig.dd}`, bpm: 60000000 / (activeTempo?.us ?? 500000), pickup: pickup ? origin - first : 0,
+      tempos: tempoMap, timeSignatures, keySignatures, notes: out };
   }
 
   globalThis.PianoMidi = { parse };

@@ -111,3 +111,40 @@ body {
 .key.press.w { background: linear-gradient(#e4e0d8, #d0ccc3); }
 .key.press.b { background: linear-gradient(90deg, #0c0d10, #5a5e66 18%, #3c4047 80%, #0c0d10); }
 .key.lit.press.w { filter: brightness(.9); }
+
+/* A stationary score above the waterfall; both hands share measure columns. */
+.score-switches { display: flex; gap: 4px; }
+.score-switches button { font: inherit; font-size: 12px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.score-switches button[aria-pressed="true"] { color: var(--text); background: var(--panel); border-color: var(--muted); }
+#score { flex: 0 0 auto; padding: 8px 20px 0; border-block: 1px solid var(--line); background: #14171c; }
+#score[hidden] { display: none; }
+.score-meta { min-height: 22px; color: var(--muted); font-size: 11px; }
+.score-viewport { overflow: auto; max-height: 34vh; scrollbar-width: thin; }
+.score-viewport svg { display: block; color: var(--text); }
+.measure-number, .hand-label { fill: var(--muted); font-size: 10px; }
+.bar-line { stroke: var(--line); }
+.score-note { fill: var(--text); cursor: pointer; outline: none; }
+.note-digit { font: 19px Georgia, "Times New Roman", serif; }
+.note-hit { fill: transparent; }
+.rhythm-line { stroke: currentColor; stroke-width: 1.2; }
+.duration-label { fill: var(--muted); font-size: 9px; }
+.score-note:hover .note-hit, .score-note:focus .note-hit { fill: #ffffff12; }
+.score-note.active.R { fill: var(--R); color: var(--R); }
+.score-note.active.L { fill: var(--L); color: var(--L); }
+.score-note.active .note-hit { fill: #ffffff0b; }
+.score-cursor { stroke: var(--muted); stroke-width: 1; pointer-events: none; opacity: .7; }
+@media (max-width: 1050px) {
+  .bar { gap: 8px; padding-inline: 12px; }
+  .controls { gap: 8px; }
+  .progress { width: clamp(65px, 12vw, 160px); }
+  .speed button { padding-inline: 7px; }
+  .score-switches button { padding-inline: 6px; }
+  #score { padding-inline: 12px; }
+}
+@media (max-width: 690px) {
+  .bar { flex-wrap: wrap; height: auto; min-height: 90px; padding-block: 6px; }
+  .songs { flex: 1 0 100%; }
+  .controls { width: 100%; }
+  .progress { flex: 1; }
+  .score-viewport { max-height: 30vh; }
+}

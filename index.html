@@ -11,6 +11,10 @@
   <nav class="songs" id="songs"></nav>
   <div class="controls">
     <span class="status" id="status"></span>
+    <div class="score-switches" aria-label="简谱显示">
+      <button type="button" data-hand="R" aria-pressed="false">右手简谱</button>
+      <button type="button" data-hand="L" aria-pressed="false">左手简谱</button>
+    </div>
     <div class="progress" id="progress"><div class="fill"></div><div class="knob"></div></div>
     <div class="speed" id="speed"></div>
     <button class="play" id="play" type="button" aria-label="播放">
@@ -19,6 +23,7 @@
     </button>
   </div>
 </header>
+<section id="score" aria-label="简谱对照" hidden></section>
 <main id="stage">
   <canvas id="fall"></canvas>
   <div id="keys"></div>
@@ -27,6 +32,7 @@
 <input type="file" id="file" accept=".mid,.midi" hidden>
 <script src="songs/old-memory.js"></script>
 <script src="midi.js"></script>
+<script src="score.js"></script>
 <script src="piano.js"></script>
 </body>
 </html>

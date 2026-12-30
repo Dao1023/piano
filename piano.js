@@ -77,7 +77,7 @@
   // ── songs ────────────────────────────────────────────────────────────────
   const LEAD = 2, AHEAD = 3.2;                                 // seconds of song time
   const songs = new Map();                                     // id → song
-  let song, notes = [], songEnd = 0, spb = 0.5;
+  let song, notes = [], songEnd = 0, songStart = 0;
   const titleOf = s => s.title.split(/[（(]/)[0];
   const songsEl = document.getElementById('songs');
 
@@ -98,12 +98,14 @@
   function loadSong(id, autoplay) {
     if (state.playing) toggle(false);
     song = { id, ...songs.get(id) };
-    spb = 60 / song.bpm;
+    const clock = PianoScore.timing(song);
     notes = song.notes
-      .map(n => ({ hand: n.hand, midi: n.midi, start: n.beat * spb, dur: n.dur * spb }))
+      .map(n => ({ hand: n.hand, midi: n.midi, start: clock.seconds(n.beat), dur: clock.seconds(n.beat + n.dur) - clock.seconds(n.beat) }))
       .sort((a, b) => a.start - b.start);
+    songStart = notes.reduce((start, n) => Math.min(start, n.start), 0);
     songEnd = notes.reduce((e, n) => Math.max(e, n.start + n.dur), 0);
-    state.anchor = -LEAD;
+    state.anchor = songStart - LEAD;
+    score.load(song);
     document.title = titleOf(song);
     renderSongs();
     syncProgress();
@@ -120,6 +122,11 @@
     state.next = notes.findIndex(n => n.start >= songTime);
     if (state.next < 0) state.next = notes.length;
     state.t0 = ac.currentTime - songTime / state.speed;
+    // Rebuild the sounding portion too, after pause, seek or a speed change.
+    for (const n of notes) {
+      if (n.start >= songTime) break;
+      if (n.start + n.dur > songTime) play(n.midi, ac.currentTime, (n.start + n.dur - songTime) / state.speed, n.hand === 'L' ? 0.35 : 0.5);
+    }
   }
   function tick() {                                            // schedule what is due
     if (!state.playing) return;
@@ -138,7 +145,7 @@
     audio();
     state.playing = on;
     if (on) {
-      playAt(state.anchor >= songEnd ? -LEAD : state.anchor);
+      playAt(state.anchor >= songEnd ? songStart - LEAD : state.anchor);
       tick();
       state.timer = setInterval(tick, 50);
     } else {
@@ -149,22 +156,34 @@
     document.body.classList.toggle('playing', on);
   }
   function seek(t) {                                           // jump to songTime t
-    t = Math.min(Math.max(t, 0), songEnd);
+    t = Math.min(Math.max(t, songStart), songEnd);
     if (state.playing) { silence(); playAt(t); tick(); } else state.anchor = t;
     syncProgress();
   }
   function setSpeed(s) {
     if (s !== state.speed) {
-      if (state.playing) playAt(time());
+      const position = time();
+      if (state.playing) silence();
       state.speed = s;
+      if (state.playing) { playAt(position); tick(); }
     }
     document.querySelectorAll('.speed button').forEach(b => b.classList.toggle('on', +b.dataset.s === s));
   }
 
   // ── controls ─────────────────────────────────────────────────────────────
+  const score = PianoScore.create(document.getElementById('score'), seek);
+  document.querySelectorAll('.score-switches button').forEach(button => {
+    button.addEventListener('click', () => {
+      const enabled = button.getAttribute('aria-pressed') !== 'true';
+      button.setAttribute('aria-pressed', String(enabled));
+      score.show(button.dataset.hand, enabled);
+      score.update(time());
+      resize();
+    });
+  });
   const playEl = document.getElementById('play');
   playEl.addEventListener('click', () => toggle());
-  addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); toggle(); } });
+  addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat && !e.target.closest('button, input, [role="button"]')) { e.preventDefault(); toggle(); } });
   addEventListener('keyup', e => { if (e.code === 'Space') e.preventDefault(); });
 
   const speedEl = document.getElementById('speed');
@@ -177,10 +196,11 @@
 
   const prog = document.getElementById('progress'), fill = prog.querySelector('.fill'), knob = prog.querySelector('.knob');
   function syncProgress() {
-    const p = Math.min(Math.max(time(), 0), songEnd) / songEnd * 100 + '%';
+    const p = (songEnd > songStart ? (Math.min(Math.max(time(), songStart), songEnd) - songStart) / (songEnd - songStart) * 100 : 0) + '%';
     fill.style.width = p; knob.style.left = p;
+    score.update(time());
   }
-  const seekFromEvent = e => { const r = prog.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * songEnd); };
+  const seekFromEvent = e => { const r = prog.getBoundingClientRect(); seek(songStart + (e.clientX - r.left) / r.width * (songEnd - songStart)); };
   prog.addEventListener('pointerdown', e => { prog.setPointerCapture(e.pointerId); prog.classList.add('drag'); seekFromEvent(e); });
   prog.addEventListener('pointermove', e => { if (prog.classList.contains('drag')) seekFromEvent(e); });
   for (const ev of ['pointerup', 'pointercancel']) prog.addEventListener(ev, () => prog.classList.remove('drag'));
@@ -233,9 +253,11 @@
     cv.width = W * dpr; cv.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
   addEventListener('resize', resize); resize();
+  new ResizeObserver(resize).observe(document.getElementById('stage'));
 
   function draw() {
     const t = time(), kw = W / whites, hit = H;
+    score.update(t);
     g.clearRect(0, 0, W, H);
 
     // notes: a bar sits exactly on its key (same table as the DOM);
