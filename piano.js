@@ -36,12 +36,37 @@
   }
 
   // ── audio ────────────────────────────────────────────────────────────────
+  const volumeEl = document.getElementById('volume');
+  const volumeValue = document.getElementById('volume-value');
+  const VOLUME_KEY = 'piano-volume';
+  let volume = 60;
+  try {
+    const saved = localStorage.getItem(VOLUME_KEY);
+    if (saved !== null && saved.trim() !== '' && Number.isFinite(Number(saved))) {
+      volume = Math.min(100, Math.max(0, Math.round(Number(saved))));
+    }
+  } catch (_) { /* Storage may be unavailable in private or local-file browsing. */ }
   let ac, master;
+  function setVolume(value) {
+    volume = Math.min(100, Math.max(0, Number(value)));
+    volumeEl.value = volume;
+    const text = volume === 0 ? '静音' : volume + '%';
+    volumeValue.textContent = text;
+    volumeEl.setAttribute('aria-valuetext', text);
+    volumeEl.style.setProperty('--volume', volume + '%');
+    if (master) {
+      master.gain.cancelScheduledValues(ac.currentTime);
+      master.gain.setTargetAtTime(volume / 100, ac.currentTime, 0.015);
+    }
+    try { localStorage.setItem(VOLUME_KEY, String(volume)); } catch (_) { /* Optional persistence. */ }
+  }
+  volumeEl.addEventListener('input', () => setVolume(volumeEl.value));
+  setVolume(volume);
   function audio() {
     if (!ac) {
       ac = new AudioContext();
       const comp = ac.createDynamicsCompressor();
-      master = ac.createGain(); master.gain.value = 0.6;
+      master = ac.createGain(); master.gain.value = volume / 100;
       master.connect(comp); comp.connect(ac.destination);
     }
     if (ac.state === 'suspended') ac.resume();

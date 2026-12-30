@@ -21,7 +21,7 @@ body {
 /* top bar */
 .bar {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  height: 56px; padding: 0 20px;
+  height: 56px; padding: 0 20px; flex-shrink: 0;
 }
 .songs { display: flex; gap: 4px; min-width: 0; overflow: hidden; }
 .song {
@@ -45,6 +45,17 @@ body {
   background: #fff; opacity: 0; transform: scale(.5); transition: opacity .15s, transform .15s;
 }
 .progress:hover .knob, .progress.drag .knob { opacity: 1; transform: none; }
+
+/* Volume controls the shared audio gain, including notes already sounding. */
+.volume { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.volume input { --volume: 60%; appearance: none; width: 76px; height: 24px; margin: 0; background: transparent; cursor: pointer; }
+.volume input::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--text) var(--volume), var(--line) var(--volume)); }
+.volume input::-moz-range-track { height: 3px; border-radius: 2px; background: var(--line); }
+.volume input::-moz-range-progress { height: 3px; border-radius: 2px; background: var(--text); }
+.volume input::-webkit-slider-thumb { appearance: none; width: 10px; height: 10px; margin-top: -3.5px; border-radius: 50%; background: var(--text); }
+.volume input::-moz-range-thumb { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--text); }
+.volume input:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; border-radius: 4px; }
+.volume output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 
 .speed {
   display: flex; padding: 3px; border-radius: 999px;
@@ -139,11 +150,16 @@ body {
   .progress { width: clamp(65px, 12vw, 160px); }
   .speed button { padding-inline: 7px; }
   .score-switches button { padding-inline: 6px; }
+  .volume input { width: 60px; }
   #score { padding-inline: 12px; }
 }
 @media (max-width: 690px) {
   .bar { flex-wrap: wrap; height: auto; min-height: 90px; padding-block: 6px; }
   .songs { flex: 1 0 100%; }
-  .controls { width: 100%; }
-  .progress { flex: 1; }
+  .controls { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+  .score-switches { grid-column: 1; }
+  .progress { grid-column: 2 / 4; width: 100%; }
+  .volume { grid-column: 1; }
+  .speed { grid-column: 2; }
+  .play { grid-column: 3; }
 }

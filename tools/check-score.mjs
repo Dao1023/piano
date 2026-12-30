@@ -120,7 +120,7 @@ assert.equal(repeated.notes[1].dur, .8);
 
 // Minimal DOM and silent AudioContext exercise the actual transport and SVG renderer.
 class Element {
-  constructor(tag = 'div') { this.tagName = tag; this.children = []; this.attrs = {}; this.events = {}; this.dataset = {}; this.style = {}; this.clientWidth = 1000; this.hidden = false; this.textContent = ''; this.className = ''; const set = new Set(); this.classList = { add: x => set.add(x), remove: x => set.delete(x), contains: x => set.has(x), toggle: (x, on) => { on ??= !set.has(x); on ? set.add(x) : set.delete(x); } }; }
+  constructor(tag = 'div') { this.tagName = tag; this.children = []; this.attrs = {}; this.events = {}; this.dataset = {}; this.style = { setProperty(k, v) { this[k] = v; } }; this.clientWidth = 1000; this.hidden = false; this.textContent = ''; this.className = ''; const set = new Set(); this.classList = { add: x => set.add(x), remove: x => set.delete(x), contains: x => set.has(x), toggle: (x, on) => { on ??= !set.has(x); on ? set.add(x) : set.delete(x); } }; }
   append(...nodes) { this.children.push(...nodes); }
   appendChild(node) { this.append(node); return node; }
   replaceChildren(...nodes) { this.children = nodes; }
@@ -133,7 +133,7 @@ class Element {
   closest() { return null; }
   set innerHTML(value) { this.children = []; this.html = value; }
 }
-const ids = Object.fromEntries(['keys', 'songs', 'score', 'play', 'speed', 'progress', 'file', 'status', 'fall', 'stage'].map(x => [x, new Element()]));
+const ids = Object.fromEntries(['keys', 'songs', 'score', 'play', 'speed', 'progress', 'volume', 'volume-value', 'file', 'status', 'fall', 'stage'].map(x => [x, new Element()]));
 const fill = new Element(), knob = new Element(), switches = ['R', 'L'].map(hand => { const b = new Element('button'); b.dataset.hand = hand; b.setAttribute('aria-pressed', 'false'); return b; });
 let now = 0, oscillators = [], observed = [];
 const param = () => ({ setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, cancelScheduledValues() {}, setTargetAtTime() {} });

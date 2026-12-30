@@ -16,6 +16,11 @@
       <button type="button" data-hand="L" aria-pressed="false">左手简谱</button>
     </div>
     <div class="progress" id="progress"><div class="fill"></div><div class="knob"></div></div>
+    <label class="volume" for="volume">
+      <span>音量</span>
+      <input id="volume" type="range" min="0" max="100" step="1" value="60" aria-valuetext="60%">
+      <output id="volume-value" for="volume">60%</output>
+    </label>
     <div class="speed" id="speed"></div>
     <button class="play" id="play" type="button" aria-label="播放">
       <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>
