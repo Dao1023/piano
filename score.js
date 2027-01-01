@@ -34,19 +34,21 @@
       if (points.length && points[points.length - 1].beat === e.beat) points.pop();
       points.push({ ...e });
     }
-    const seconds = beat => {
-      const from = Math.min(0, beat), to = Math.max(0, beat);
-      let sec = 0, at = from, bpm = points.filter(p => p.beat <= from).pop()?.bpm || fallback;
-      for (const p of points) {
-        if (p.beat <= from || p.beat >= to) continue;
-        sec += (p.beat - at) * 60 / bpm; at = p.beat; bpm = p.bpm;
-      }
-      return (sec + (to - at) * 60 / bpm) * (beat < 0 ? -1 : 1);
+    // Integrate tempo segments once; both directions then use a binary lookup.
+    points[0].sec = 0;
+    for (let i = 1; i < points.length; i++) points[i].sec = points[i - 1].sec + (points[i].beat - points[i - 1].beat) * 60 / points[i - 1].bpm;
+    const segment = (value, field) => {
+      let lo = 0, hi = points.length;
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (points[mid][field] <= value) lo = mid + 1; else hi = mid; }
+      return points[Math.max(0, lo - 1)];
     };
-    function beat(secondsValue) {
-      let lo = -100000, hi = 100000;
-      for (let i = 0; i < 52; i++) { const mid = (lo + hi) / 2; if (seconds(mid) < secondsValue) lo = mid; else hi = mid; }
-      return (lo + hi) / 2;
+    const rawSeconds = value => { const p = segment(value, 'beat'); return p.sec + (value - p.beat) * 60 / (value < points[0].beat ? fallback : p.bpm); };
+    const origin = rawSeconds(0);
+    const seconds = value => rawSeconds(value) - origin;
+    function beat(value) {
+      value += origin;
+      const p = segment(value, 'sec');
+      return p.beat + (value - p.sec) * (value < points[0].sec ? fallback : p.bpm) / 60;
     }
     return { seconds, beat };
   }
@@ -134,6 +136,8 @@
     setting.append(caption, modeSelect); heading.append(meta, setting);
     const viewport = document.createElement('div'); viewport.className = 'score-viewport';
     container.append(heading, viewport);
+    let widthDirty = true, lastSeconds = NaN;
+    new ResizeObserver(() => { widthDirty = true; update(lastSeconds); }).observe(viewport);
     function setMode(value) {
       mode = value === 'fixed' ? 'fixed' : 'movable'; modeSelect.value = mode;
       try { localStorage.setItem('piano-score-mode', mode); } catch (_) { /* Storage is optional. */ }
@@ -147,7 +151,7 @@
       return n;
     }
     function render(index) {
-      pageIndex = index; drawnHands = Object.keys(shown).filter(h => shown[h]).join(''); active = []; rowRanges = [];
+      pageIndex = index; drawnHands = Object.keys(shown).filter(h => shown[h]).join(''); active = []; rowRanges = []; cursor = null;
       viewport.replaceChildren(); viewport.scrollLeft = 0;
       if (!pages[index]) { meta.textContent = '没有可显示的音符'; return; }
       const page = pages[index], bars = model.bars.slice(page.start, page.end);
@@ -230,19 +234,27 @@
     }
     function update(seconds) {
       if (!model || (!shown.R && !shown.L)) return;
+      if (!Number.isFinite(seconds)) seconds = 0;
+      if (seconds === lastSeconds && !widthDirty && pageIndex >= 0) return;
+      lastSeconds = seconds;
       currentBeat = model.timing.beat(seconds);
-      const width = Math.max(220, viewport.clientWidth - 2);
-      if (width !== lastWidth) { lastWidth = width; pages = paginate(model.bars, width - 42); pageIndex = -1; }
+      if (widthDirty) {
+        const width = Math.max(220, viewport.clientWidth - 2); widthDirty = false;
+        if (width !== lastWidth) { lastWidth = width; pages = paginate(model.bars, width - 42); pageIndex = -1; }
+      }
       let index = 0;
       while (index + 1 < pages.length && currentBeat >= pages[index + 1].trigger - EPS) index++;
       if (index !== pageIndex || drawnHands !== Object.keys(shown).filter(h => shown[h]).join('')) render(index);
       const range = rowRanges.find(r => currentBeat >= r.start - EPS && currentBeat < r.end - EPS) || (currentBeat < (rowRanges[0]?.start || 0) ? rowRanges[0] : rowRanges[rowRanges.length - 1]);
       if (range && cursor) { const x = range.pos(Math.max(range.start, Math.min(range.end, currentBeat))); cursor.setAttribute('x1', x); cursor.setAttribute('x2', x); }
-      for (const { group, event } of active) group.classList.toggle('active', currentBeat >= event.beat - EPS && currentBeat < event.beat + event.length - EPS);
+      for (const item of active) {
+        const on = currentBeat >= item.event.beat - EPS && currentBeat < item.event.beat + item.event.length - EPS;
+        if (on !== item.on) { item.group.classList.toggle('active', on); item.on = on; }
+      }
     }
     return {
-      load(song) { model = build(song); pageIndex = -1; lastWidth = 0; update(0); },
-      show(hand, value) { shown[hand] = value; container.hidden = !shown.R && !shown.L; pageIndex = -1; update(model ? model.timing.seconds(currentBeat) : 0); },
+      load(song) { model = build(song); pageIndex = -1; lastWidth = 0; widthDirty = true; update(0); },
+      show(hand, value) { shown[hand] = value; container.hidden = !shown.R && !shown.L; pageIndex = -1; widthDirty = true; update(model ? model.timing.seconds(currentBeat) : 0); },
       setMode,
       update
     };

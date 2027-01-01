@@ -39,12 +39,13 @@ body {
 /* progress */
 .progress { position: relative; width: clamp(120px, 22vw, 320px); height: 20px; cursor: pointer; touch-action: none; }
 .progress::before { content: ''; position: absolute; left: 0; right: 0; top: 8.5px; height: 3px; border-radius: 2px; background: var(--line); }
-.progress .fill { position: absolute; left: 0; top: 8.5px; height: 3px; border-radius: 2px; background: var(--text); width: 0; }
+.progress .fill { position: absolute; left: 0; top: 8.5px; height: 3px; border-radius: 2px; background: var(--text); width: 100%; transform-origin: left; transform: scaleX(var(--position, 0)); }
 .progress .knob {
-  position: absolute; top: 10px; left: 0; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
-  background: #fff; opacity: 0; transform: scale(.5); transition: opacity .15s, transform .15s;
+  position: absolute; top: 10px; left: 0; width: 100%; height: 0; pointer-events: none;
+  transform: translateX(calc(var(--position, 0) * 100%));
 }
-.progress:hover .knob, .progress.drag .knob { opacity: 1; transform: none; }
+.progress .knob::after { content: ''; position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: #fff; opacity: 0; transform: scale(.5); transition: opacity .15s, transform .15s; }
+.progress:hover .knob::after, .progress.drag .knob::after { opacity: 1; transform: none; }
 
 /* Volume controls the shared audio gain, including notes already sounding. */
 .volume, .speed { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; white-space: nowrap; }
@@ -55,7 +56,7 @@ body {
 :is(.volume, .speed) input::-webkit-slider-thumb { appearance: none; width: 10px; height: 10px; margin-top: -3.5px; border-radius: 50%; background: var(--text); }
 :is(.volume, .speed) input::-moz-range-thumb { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--text); }
 :is(.volume, .speed) input:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; border-radius: 4px; }
-:is(.volume, .speed) output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+:is(.volume, .speed) output { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 
 .play {
   display: grid; place-items: center;
@@ -142,7 +143,6 @@ body {
   .bar { gap: 8px; padding-inline: 12px; }
   .controls { gap: 8px; }
   .progress { width: clamp(65px, 12vw, 160px); }
-  .speed button { padding-inline: 7px; }
   .score-switches button { padding-inline: 6px; }
   :is(.volume, .speed) input { width: 60px; }
   #score { padding-inline: 12px; }

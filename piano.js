@@ -47,6 +47,11 @@
     }
   } catch (_) { /* Storage may be unavailable in private or local-file browsing. */ }
   let ac, master;
+  let volumeSave = 0;
+  function saveVolume() {
+    clearTimeout(volumeSave); volumeSave = 0;
+    try { localStorage.setItem(VOLUME_KEY, String(volume)); } catch (_) { /* Optional persistence. */ }
+  }
   function setVolume(value) {
     volume = Math.min(100, Math.max(0, Number(value)));
     volumeEl.value = volume;
@@ -58,9 +63,11 @@
       master.gain.cancelScheduledValues(ac.currentTime);
       master.gain.setTargetAtTime(volume / 100, ac.currentTime, 0.015);
     }
-    try { localStorage.setItem(VOLUME_KEY, String(volume)); } catch (_) { /* Optional persistence. */ }
+    clearTimeout(volumeSave); volumeSave = setTimeout(saveVolume, 200);
   }
   volumeEl.addEventListener('input', () => setVolume(volumeEl.value));
+  volumeEl.addEventListener('change', saveVolume);
+  addEventListener('pagehide', saveVolume);
   setVolume(volume);
   function audio() {
     if (!ac) {
@@ -102,7 +109,13 @@
   // ── songs ────────────────────────────────────────────────────────────────
   const LEAD = 2, AHEAD = 3.2;                                 // seconds of song time
   const songs = new Map();                                     // id → song
-  let song, notes = [], songEnd = 0, songStart = 0;
+  let song, notes = [], endPrefix = [], songEnd = 0, songStart = 0;
+  // The prefix maximum preserves long held notes while skipping expired history.
+  const lowerBound = (value, get) => {
+    let lo = 0, hi = notes.length;
+    while (lo < hi) { const mid = (lo + hi) >>> 1; if (get(mid) < value) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
   const titleOf = s => s.title.split(/[（(]/)[0];
   const songsEl = document.getElementById('songs');
 
@@ -121,12 +134,15 @@
     songsEl.appendChild(add);
   }
   function loadSong(id, autoplay) {
+    pendingSeek = pendingSpeed = null;
     if (state.playing) toggle(false);
     song = { id, ...songs.get(id) };
     const clock = PianoScore.timing(song);
     notes = song.notes
       .map(n => ({ hand: n.hand, midi: n.midi, start: clock.seconds(n.beat), dur: clock.seconds(n.beat + n.dur) - clock.seconds(n.beat) }))
       .sort((a, b) => a.start - b.start);
+    let end = -Infinity;
+    endPrefix = notes.map(n => (end = Math.max(end, n.start + n.dur)));
     songStart = notes.reduce((start, n) => Math.min(start, n.start), 0);
     songEnd = notes.reduce((e, n) => Math.max(e, n.start + n.dur), 0);
     state.anchor = songStart - LEAD;
@@ -139,17 +155,18 @@
 
   // ── transport ────────────────────────────────────────────────────────────
   const state = { playing: false, speed: 1, t0: 0, anchor: -LEAD, next: 0, timer: 0 };
+  let frame = 0, pendingSeek = null, pendingSpeed = null;
+  function invalidate() { if (!frame) frame = requestAnimationFrame(draw); }
   const time = () => state.playing && state.speed > 0 ? (ac.currentTime - state.t0) * state.speed : state.anchor;
 
   function playAt(songTime) {                                  // songTime: where playback is now
     state.anchor = songTime;
     if (state.speed === 0) return;                              // hold position without dividing by zero
-    state.next = notes.findIndex(n => n.start >= songTime);
-    if (state.next < 0) state.next = notes.length;
+    state.next = lowerBound(songTime, i => notes[i].start);
     state.t0 = ac.currentTime - songTime / state.speed;
     // Rebuild the sounding portion too, after pause, seek or a speed change.
-    for (const n of notes) {
-      if (n.start >= songTime) break;
+    for (let i = lowerBound(songTime, i => endPrefix[i]); i < state.next; i++) {
+      const n = notes[i];
       if (n.start + n.dur > songTime) play(n.midi, ac.currentTime, (n.start + n.dur - songTime) / state.speed, n.hand === 'L' ? 0.35 : 0.5);
     }
   }
@@ -160,10 +177,10 @@
       const n = notes[state.next++];
       play(n.midi, state.t0 + n.start / state.speed, n.dur / state.speed, n.hand === 'L' ? 0.35 : 0.5);
     }
-    syncProgress();
     if (time() > songEnd + 0.5) toggle(false);
   }
   function toggle(force) {
+    flushInput();
     const on = force === undefined ? !state.playing : force;
     if (on === state.playing) return;
     if (!on) state.anchor = time();                             // freeze position while the clock still runs
@@ -220,18 +237,53 @@
 
   const speedEl = document.getElementById('speed');
   const speedValue = document.getElementById('speed-value');
-  speedEl.addEventListener('input', () => setSpeed(Number(speedEl.value) / 100));
+  speedEl.addEventListener('input', () => {
+    // Let the native thumb and label respond immediately; rebuild audio once/frame.
+    pendingSpeed = Number(speedEl.value) / 100;
+    speedValue.textContent = speedEl.value + '%';
+    speedEl.style.setProperty('--level', speedEl.value + '%');
+    speedEl.setAttribute('aria-valuetext', speedEl.value === '0' ? '0%，停住' : speedEl.value + '%');
+    invalidate();
+  });
+  speedEl.addEventListener('change', flushInput);
 
-  const prog = document.getElementById('progress'), fill = prog.querySelector('.fill'), knob = prog.querySelector('.knob');
-  function syncProgress() {
-    const p = (songEnd > songStart ? (Math.min(Math.max(time(), songStart), songEnd) - songStart) / (songEnd - songStart) * 100 : 0) + '%';
-    fill.style.width = p; knob.style.left = p;
+  const prog = document.getElementById('progress');
+  function syncProgress(redraw = true) {
+    const p = songEnd > songStart ? (Math.min(Math.max(time(), songStart), songEnd) - songStart) / (songEnd - songStart) : 0;
+    prog.style.setProperty('--position', p);
     score.update(time());
+    if (redraw) invalidate();
   }
-  const seekFromEvent = e => { const r = prog.getBoundingClientRect(); seek(songStart + (e.clientX - r.left) / r.width * (songEnd - songStart)); };
-  prog.addEventListener('pointerdown', e => { prog.setPointerCapture(e.pointerId); prog.classList.add('drag'); seekFromEvent(e); });
+  function flushInput() {
+    const target = pendingSeek, speed = pendingSpeed;
+    pendingSeek = pendingSpeed = null;
+    if (target !== null) {
+      // A scrub previews silently; rebuild sustained voices only at release.
+      seek(target);
+    }
+    if (speed !== null) setSpeed(speed);
+  }
+  let progressRect, scrubbing = false, resumeAfterScrub = false;
+  const seekFromEvent = e => {
+    if (!progressRect?.width) return;
+    pendingSeek = songStart + Math.min(1, Math.max(0, (e.clientX - progressRect.left) / progressRect.width)) * (songEnd - songStart);
+    prog.style.setProperty('--position', (pendingSeek - songStart) / (songEnd - songStart || 1));
+    invalidate();
+  };
+  prog.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || scrubbing) return;
+    progressRect = prog.getBoundingClientRect(); prog.setPointerCapture(e.pointerId);
+    resumeAfterScrub = state.playing; if (state.playing) toggle(false);
+    scrubbing = true; prog.classList.add('drag'); seekFromEvent(e);
+  });
   prog.addEventListener('pointermove', e => { if (prog.classList.contains('drag')) seekFromEvent(e); });
-  for (const ev of ['pointerup', 'pointercancel']) prog.addEventListener(ev, () => prog.classList.remove('drag'));
+  const finishScrub = () => {
+    if (!scrubbing) return;
+    flushInput(); scrubbing = false; prog.classList.remove('drag');
+    if (resumeAfterScrub) toggle(true);
+    resumeAfterScrub = false;
+  };
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) prog.addEventListener(ev, finishScrub);
 
   // import: button picks a file, or drop one anywhere on the page
   const fileEl = document.getElementById('file'), statusEl = document.getElementById('status');
@@ -278,19 +330,27 @@
   function resize() {
     const dpr = devicePixelRatio || 1, r = cv.getBoundingClientRect();
     W = r.width; H = r.height; pps = H / AHEAD;
-    cv.width = W * dpr; cv.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const width = Math.round(W * dpr), height = Math.round(H * dpr);
+    if (cv.width !== width || cv.height !== height) {
+      cv.width = width; cv.height = height; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    invalidate();
   }
   addEventListener('resize', resize); resize();
   new ResizeObserver(resize).observe(document.getElementById('stage'));
 
   function draw() {
+    frame = 0;
+    flushInput();
     const t = time(), kw = W / whites, hit = H;
-    score.update(t);
+    syncProgress(false);
     g.clearRect(0, 0, W, H);
 
     // notes: a bar sits exactly on its key (same table as the DOM);
     // its bottom edge lands on the key top at n.start, then it slides into the key
-    for (const n of notes) {
+    const first = lowerBound(t, i => endPrefix[i]);
+    for (let i = first; i < notes.length; i++) {
+      const n = notes[i];
       if (n.start > t + AHEAD) break;
       const k = byMidi[n.midi]; if (!k) continue;
       const h = n.dur * pps, y = hit - (n.start + n.dur - t) * pps;
@@ -311,7 +371,8 @@
 
     // lit keys + progress
     const lit = {};
-    for (const n of notes) {
+    for (let i = first; i < notes.length; i++) {
+      const n = notes[i];
       if (n.start > t) break;
       if (n.start + n.dur > t) lit[n.midi] = n.hand;
     }
@@ -319,9 +380,8 @@
       const hand = lit[k.midi] || '';
       if (k.lit !== hand) { k.el.classList.toggle('lit', !!hand); k.el.classList.toggle('L', hand === 'L'); k.el.classList.toggle('R', hand === 'R'); k.lit = hand; }
     }
-    requestAnimationFrame(draw);
+    if (state.playing && state.speed > 0) invalidate();
   }
-  requestAnimationFrame(draw);
 
   // ── go ───────────────────────────────────────────────────────────────────
   setSpeed(1);

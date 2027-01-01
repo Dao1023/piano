@@ -47,6 +47,9 @@ assert(unknown.bars.every(b => b.events.L.every(e => e.midi === null)));
 assert.equal(build({ ...exercise, notes: [{ beat: 0, dur: 1.5, midi: 60, hand: 'R' }] }).bars[0].events.R.filter(e => e.midi !== null)[0].length, 1.5);
 const clock = timing({ bpm: 120, tempos: [{ beat: -1, bpm: 90 }, { beat: 4, bpm: 60 }, { beat: 8, bpm: 180 }] });
 for (const beat of [-2, -1, -.25, 0, 3.75, 4, 5, 8, 16]) assert(Math.abs(clock.beat(clock.seconds(beat)) - beat) < 1e-7);
+for (const [beat, sec] of [[-2, -7 / 6], [-1, -2 / 3], [0, 0], [4, 2], [5, 3], [8, 6], [11, 7]]) {
+  assert(Math.abs(clock.seconds(beat) - sec) < 1e-9, 'tempo segments preserve exact elapsed time including pickup beats');
+}
 
 // Build a small SMF with tempo, meter and key changes and isolated exercise tones.
 const vlq = n => { const a = [n & 127]; while ((n >>= 7)) a.unshift((n & 127) | 128); return a; };
@@ -135,13 +138,17 @@ class Element {
   addEventListener(k, fn) { this.events[k] = fn; }
   querySelector(k) { return k === '.fill' ? fill : knob; }
   getBoundingClientRect() { return { left: 0, width: 1000, height: 400 }; }
-  getContext() { return { setTransform() {} }; }
+  getContext() { return { setTransform() {}, clearRect() {}, createLinearGradient() { return { addColorStop() {} }; }, beginPath() {}, roundRect() {}, fill() {}, stroke() {}, fillRect() {} }; }
+  setPointerCapture() {}
   closest() { return null; }
   set innerHTML(value) { this.children = []; this.html = value; }
 }
 const ids = Object.fromEntries(['keys', 'songs', 'score', 'play', 'speed', 'speed-value', 'progress', 'volume', 'volume-value', 'file', 'status', 'fall', 'stage'].map(x => [x, new Element()]));
 const fill = new Element(), knob = new Element(), switches = ['R', 'L'].map(hand => { const b = new Element('button'); b.dataset.hand = hand; b.setAttribute('aria-pressed', 'false'); return b; });
 let now = 0, oscillators = [], observed = [];
+let frameId = 0;
+const frames = new Map();
+const runFrame = () => { const batch = [...frames.values()]; frames.clear(); batch.forEach(fn => fn()); };
 const param = () => ({ setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, cancelScheduledValues() {}, setTargetAtTime() {} });
 class AudioContext {
   get currentTime() { return now; }
@@ -150,7 +157,7 @@ class AudioContext {
   createGain() { return { gain: param(), connect() {} }; }
   createOscillator() { const o = { frequency: {}, connect() {}, start(t) { this.started = t; }, stop(t) { this.stopped = t; } }; oscillators.push(o); return o; }
 }
-const ui = vm.createContext({ console, AudioContext, document: { body: new Element(), getElementById: id => ids[id], createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), querySelectorAll: () => switches }, addEventListener() {}, requestAnimationFrame() {}, ResizeObserver: class { constructor(fn) { this.fn = fn; } observe(el) { observed.push(el); } }, setInterval() { return 1; }, clearInterval() {}, setTimeout() {}, clearTimeout() {}, devicePixelRatio: 1, PianoSongs: { 'old-memory': { ...exercise, title: 'Exercise', notes: [{ beat: 0, dur: 8, hand: 'R', midi: 60 }, { beat: 8, dur: 1, hand: 'R', midi: 62 }] } } });
+const ui = vm.createContext({ console, AudioContext, document: { body: new Element(), getElementById: id => ids[id], createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), querySelectorAll: () => switches }, addEventListener() {}, requestAnimationFrame(fn) { const id = ++frameId; frames.set(id, fn); return id; }, ResizeObserver: class { constructor(fn) { this.fn = fn; } observe(el) { observed.push(el); } }, setInterval() { return 1; }, clearInterval() {}, setTimeout() {}, clearTimeout() {}, devicePixelRatio: 1, PianoSongs: { 'old-memory': { ...exercise, title: 'Exercise', notes: [{ beat: 0, dur: 8, hand: 'R', midi: 60 }, { beat: 8, dur: 1, hand: 'R', midi: 62 }] } } });
 vm.runInContext(source('score.js'), ui);
 const modeContainer = new Element(), modeScore = ui.PianoScore.create(modeContainer, () => {});
 const modeSong = { ...exercise, key: 'D', notes: [
@@ -241,7 +248,7 @@ switches[1].events.click(); assert.equal(ids.score.hidden, true);
 // speed resumes only when the transport was already playing.
 t.loadSong('old-memory'); t.seek(1); t.setSpeed(1); t.toggle(true);
 now += .25; const beforeZero = t.time();
-ids.speed.value = '0'; ids.speed.events.input();
+ids.speed.value = '0'; ids.speed.events.input(); runFrame();
 const voicesAtZero = oscillators.length;
 now += 10;
 assert.equal(t.time(), beforeZero);
@@ -249,7 +256,7 @@ assert.equal(ids['speed-value'].textContent, '0%');
 assert.equal(t.state.playing, true);
 t.seek(2); assert.equal(t.time(), 2);
 assert.equal(oscillators.length, voicesAtZero, 'zero-speed seek schedules no voices');
-ids.speed.value = '37'; ids.speed.events.input();
+ids.speed.value = '37'; ids.speed.events.input(); runFrame();
 assert(Math.abs(t.time() - 2) < 1e-9, 'resume preserves frozen position');
 now += 2; assert(Math.abs(t.time() - 2.74) < 1e-9);
 t.toggle(false); const paused = t.time();
@@ -259,4 +266,32 @@ t.toggle(false); t.setSpeed(.01); now += 5;
 assert.equal(t.time(), paused, 'speed changes while paused never start playback');
 t.setSpeed(1); assert.equal(ids['speed-value'].textContent, '100%');
 assert(oscillators.every(o => Number.isFinite(o.started) && Number.isFinite(o.stopped)), 'all scheduled audio times remain finite');
+// A stationary page must settle, including zero speed. Pointer bursts rebuild
+// held voices once, and cancellation releases pointer state just like pointerup.
+runFrame(); runFrame(); assert.equal(frames.size, 0, 'paused page has no animation loop');
+t.seek(1); t.toggle(true);
+const voicesBeforeDrag = oscillators.length;
+for (let i = 0; i < 240; i++) { ids.speed.value = String(20 + i % 81); ids.speed.events.input(); }
+assert.equal(oscillators.length, voicesBeforeDrag, 'input burst leaves audio rebuild to frame');
+runFrame();
+assert.equal(oscillators.length, voicesBeforeDrag + 3, 'one held note is rebuilt once for the entire input burst');
+assert.equal(t.state.speed, .97);
+const down = { button: 0, pointerId: 1, clientX: 200 };
+ids.progress.events.pointerdown(down);
+assert.equal(t.state.playing, false, 'scrub pauses audio while previewing');
+const silentVoices = oscillators.length;
+for (let i = 0; i < 200; i++) ids.progress.events.pointermove({ clientX: i * 4 });
+runFrame();
+assert.equal(oscillators.length, silentVoices, 'scrub previews create no audio voices');
+assert(Math.abs(t.time() - .796 * 4.5) < 1e-9, 'latest scrub position wins');
+ids.progress.events.pointercancel();
+assert.equal(t.state.playing, true, 'cancel restores prior playback state');
+assert(!ids.progress.classList.contains('drag'));
+ids.progress.events.lostpointercapture();
+t.toggle(false);
+ids.progress.events.pointerdown(down); ids.progress.events.pointerup();
+assert.equal(t.state.playing, false, 'scrubbing a paused song stays paused');
+t.setSpeed(0); t.toggle(true); runFrame(); runFrame();
+assert.equal(frames.size, 0, 'zero speed has no animation loop');
+t.toggle(false);
 console.log('PASS: notation, rests/chords/ties, missing metadata, nonoverlapping pagination and left reset, compact chord geometry and hit bounds, meter/key/tempo changes, MIDI metadata, silent transport pause/seek/speed/long-note resume/song switch, independent hand toggles and ResizeObserver wiring.');
