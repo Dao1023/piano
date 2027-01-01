@@ -47,27 +47,16 @@ body {
 .progress:hover .knob, .progress.drag .knob { opacity: 1; transform: none; }
 
 /* Volume controls the shared audio gain, including notes already sounding. */
-.volume { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; white-space: nowrap; }
-.volume input { --volume: 60%; appearance: none; width: 76px; height: 24px; margin: 0; background: transparent; cursor: pointer; }
-.volume input::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--text) var(--volume), var(--line) var(--volume)); }
-.volume input::-moz-range-track { height: 3px; border-radius: 2px; background: var(--line); }
-.volume input::-moz-range-progress { height: 3px; border-radius: 2px; background: var(--text); }
-.volume input::-webkit-slider-thumb { appearance: none; width: 10px; height: 10px; margin-top: -3.5px; border-radius: 50%; background: var(--text); }
-.volume input::-moz-range-thumb { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--text); }
-.volume input:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; border-radius: 4px; }
-.volume output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+.volume, .speed { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+:is(.volume, .speed) input { --level: 100%; appearance: none; width: 76px; height: 24px; margin: 0; background: transparent; cursor: pointer; }
+:is(.volume, .speed) input::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--text) var(--level), var(--line) var(--level)); }
+:is(.volume, .speed) input::-moz-range-track { height: 3px; border-radius: 2px; background: var(--line); }
+:is(.volume, .speed) input::-moz-range-progress { height: 3px; border-radius: 2px; background: var(--text); }
+:is(.volume, .speed) input::-webkit-slider-thumb { appearance: none; width: 10px; height: 10px; margin-top: -3.5px; border-radius: 50%; background: var(--text); }
+:is(.volume, .speed) input::-moz-range-thumb { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--text); }
+:is(.volume, .speed) input:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; border-radius: 4px; }
+:is(.volume, .speed) output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 
-.speed {
-  display: flex; padding: 3px; border-radius: 999px;
-  background: var(--panel);
-}
-.speed button {
-  border: 0; padding: 5px 12px; border-radius: 999px;
-  background: transparent; color: var(--muted);
-  font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer;
-}
-.speed button:hover { color: var(--text); }
-.speed button.on { background: var(--text); color: var(--bg); }
 .play {
   display: grid; place-items: center;
   width: 42px; height: 42px; border: 0; border-radius: 50%;
@@ -155,7 +144,7 @@ body {
   .progress { width: clamp(65px, 12vw, 160px); }
   .speed button { padding-inline: 7px; }
   .score-switches button { padding-inline: 6px; }
-  .volume input { width: 60px; }
+  :is(.volume, .speed) input { width: 60px; }
   #score { padding-inline: 12px; }
 }
 @media (max-width: 690px) {

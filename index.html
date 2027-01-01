@@ -21,7 +21,11 @@
       <input id="volume" type="range" min="0" max="100" step="1" value="60" aria-valuetext="60%">
       <output id="volume-value" for="volume">60%</output>
     </label>
-    <div class="speed" id="speed"></div>
+    <label class="speed" for="speed">
+      <span>速度</span>
+      <input id="speed" type="range" min="0" max="100" step="1" value="100" aria-valuetext="100%" title="100% 为原速，0% 停住">
+      <output id="speed-value" for="speed">100%</output>
+    </label>
     <button class="play" id="play" type="button" aria-label="播放">
       <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>
       <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>

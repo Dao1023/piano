@@ -139,7 +139,7 @@ class Element {
   closest() { return null; }
   set innerHTML(value) { this.children = []; this.html = value; }
 }
-const ids = Object.fromEntries(['keys', 'songs', 'score', 'play', 'speed', 'progress', 'volume', 'volume-value', 'file', 'status', 'fall', 'stage'].map(x => [x, new Element()]));
+const ids = Object.fromEntries(['keys', 'songs', 'score', 'play', 'speed', 'speed-value', 'progress', 'volume', 'volume-value', 'file', 'status', 'fall', 'stage'].map(x => [x, new Element()]));
 const fill = new Element(), knob = new Element(), switches = ['R', 'L'].map(hand => { const b = new Element('button'); b.dataset.hand = hand; b.setAttribute('aria-pressed', 'false'); return b; });
 let now = 0, oscillators = [], observed = [];
 const param = () => ({ setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, cancelScheduledValues() {}, setTargetAtTime() {} });
@@ -150,7 +150,7 @@ class AudioContext {
   createGain() { return { gain: param(), connect() {} }; }
   createOscillator() { const o = { frequency: {}, connect() {}, start(t) { this.started = t; }, stop(t) { this.stopped = t; } }; oscillators.push(o); return o; }
 }
-const ui = vm.createContext({ console, AudioContext, document: { body: new Element(), getElementById: id => ids[id], createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), querySelectorAll: s => s === '.speed button' ? ids.speed.children : switches }, addEventListener() {}, requestAnimationFrame() {}, ResizeObserver: class { constructor(fn) { this.fn = fn; } observe(el) { observed.push(el); } }, setInterval() { return 1; }, clearInterval() {}, setTimeout() {}, clearTimeout() {}, devicePixelRatio: 1, PianoSongs: { 'old-memory': { ...exercise, title: 'Exercise', notes: [{ beat: 0, dur: 8, hand: 'R', midi: 60 }, { beat: 8, dur: 1, hand: 'R', midi: 62 }] } } });
+const ui = vm.createContext({ console, AudioContext, document: { body: new Element(), getElementById: id => ids[id], createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), querySelectorAll: () => switches }, addEventListener() {}, requestAnimationFrame() {}, ResizeObserver: class { constructor(fn) { this.fn = fn; } observe(el) { observed.push(el); } }, setInterval() { return 1; }, clearInterval() {}, setTimeout() {}, clearTimeout() {}, devicePixelRatio: 1, PianoSongs: { 'old-memory': { ...exercise, title: 'Exercise', notes: [{ beat: 0, dur: 8, hand: 'R', midi: 60 }, { beat: 8, dur: 1, hand: 'R', midi: 62 }] } } });
 vm.runInContext(source('score.js'), ui);
 const modeContainer = new Element(), modeScore = ui.PianoScore.create(modeContainer, () => {});
 const modeSong = { ...exercise, key: 'D', notes: [
@@ -237,4 +237,26 @@ t.toggle(true); now += 1; assert.equal(t.time(), 2.5); t.toggle(false);
 switches[1].events.click(); assert.equal(switches[1].getAttribute('aria-pressed'), 'true');
 switches[0].events.click(); assert.equal(ids.score.hidden, false, 'hand toggles are independent');
 switches[1].events.click(); assert.equal(ids.score.hidden, true);
+// Zero speed holds time without scheduling infinite oscillator times; raising
+// speed resumes only when the transport was already playing.
+t.loadSong('old-memory'); t.seek(1); t.setSpeed(1); t.toggle(true);
+now += .25; const beforeZero = t.time();
+ids.speed.value = '0'; ids.speed.events.input();
+const voicesAtZero = oscillators.length;
+now += 10;
+assert.equal(t.time(), beforeZero);
+assert.equal(ids['speed-value'].textContent, '0%');
+assert.equal(t.state.playing, true);
+t.seek(2); assert.equal(t.time(), 2);
+assert.equal(oscillators.length, voicesAtZero, 'zero-speed seek schedules no voices');
+ids.speed.value = '37'; ids.speed.events.input();
+assert(Math.abs(t.time() - 2) < 1e-9, 'resume preserves frozen position');
+now += 2; assert(Math.abs(t.time() - 2.74) < 1e-9);
+t.toggle(false); const paused = t.time();
+t.setSpeed(0); t.toggle(true); now += 5;
+assert.equal(t.time(), paused, 'play at zero also holds position');
+t.toggle(false); t.setSpeed(.01); now += 5;
+assert.equal(t.time(), paused, 'speed changes while paused never start playback');
+t.setSpeed(1); assert.equal(ids['speed-value'].textContent, '100%');
+assert(oscillators.every(o => Number.isFinite(o.started) && Number.isFinite(o.stopped)), 'all scheduled audio times remain finite');
 console.log('PASS: notation, rests/chords/ties, missing metadata, nonoverlapping pagination and left reset, compact chord geometry and hit bounds, meter/key/tempo changes, MIDI metadata, silent transport pause/seek/speed/long-note resume/song switch, independent hand toggles and ResizeObserver wiring.');

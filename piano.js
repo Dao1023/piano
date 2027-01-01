@@ -53,7 +53,7 @@
     const text = volume === 0 ? '静音' : volume + '%';
     volumeValue.textContent = text;
     volumeEl.setAttribute('aria-valuetext', text);
-    volumeEl.style.setProperty('--volume', volume + '%');
+    volumeEl.style.setProperty('--level', volume + '%');
     if (master) {
       master.gain.cancelScheduledValues(ac.currentTime);
       master.gain.setTargetAtTime(volume / 100, ac.currentTime, 0.015);
@@ -138,12 +138,12 @@
   }
 
   // ── transport ────────────────────────────────────────────────────────────
-  const SPEEDS = [0.5, 0.75, 1];
   const state = { playing: false, speed: 1, t0: 0, anchor: -LEAD, next: 0, timer: 0 };
-  const time = () => state.playing ? (ac.currentTime - state.t0) * state.speed : state.anchor;
+  const time = () => state.playing && state.speed > 0 ? (ac.currentTime - state.t0) * state.speed : state.anchor;
 
   function playAt(songTime) {                                  // songTime: where playback is now
     state.anchor = songTime;
+    if (state.speed === 0) return;                              // hold position without dividing by zero
     state.next = notes.findIndex(n => n.start >= songTime);
     if (state.next < 0) state.next = notes.length;
     state.t0 = ac.currentTime - songTime / state.speed;
@@ -154,7 +154,7 @@
     }
   }
   function tick() {                                            // schedule what is due
-    if (!state.playing) return;
+    if (!state.playing || state.speed === 0) return;
     const horizon = time() + 0.2 * state.speed;
     while (state.next < notes.length && notes[state.next].start < horizon) {
       const n = notes[state.next++];
@@ -186,13 +186,20 @@
     syncProgress();
   }
   function setSpeed(s) {
+    if (!Number.isFinite(s)) return;
+    s = Math.min(100, Math.max(0, Math.round(s * 100))) / 100;
     if (s !== state.speed) {
       const position = time();
       if (state.playing) silence();
       state.speed = s;
       if (state.playing) { playAt(position); tick(); }
     }
-    document.querySelectorAll('.speed button').forEach(b => b.classList.toggle('on', +b.dataset.s === s));
+    const percent = Math.round(s * 100);
+    speedEl.value = percent;
+    speedValue.textContent = percent + '%';
+    speedEl.setAttribute('aria-valuetext', percent === 0 ? '0%，停住' : percent + '%');
+    speedEl.style.setProperty('--level', percent + '%');
+    syncProgress();
   }
 
   // ── controls ─────────────────────────────────────────────────────────────
@@ -212,12 +219,8 @@
   addEventListener('keyup', e => { if (e.code === 'Space') e.preventDefault(); });
 
   const speedEl = document.getElementById('speed');
-  for (const s of SPEEDS) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.textContent = s + '×'; b.dataset.s = s;
-    b.addEventListener('click', () => setSpeed(s));
-    speedEl.appendChild(b);
-  }
+  const speedValue = document.getElementById('speed-value');
+  speedEl.addEventListener('input', () => setSpeed(Number(speedEl.value) / 100));
 
   const prog = document.getElementById('progress'), fill = prog.querySelector('.fill'), knob = prog.querySelector('.knob');
   function syncProgress() {
